@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Hall Pass</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <h1>Hall Pass</h1>
+      <p class="tagline">Santa brings one gift; your AI elves get the rest, and they only hold your keys while they're working.</p>
+    </div>
+    <div class="controls">
+      <span id="mode" class="badge">mode: …</span>
+      <button id="run" class="primary">Run the story</button>
+    </div>
+  </header>
+
+  <section id="act" class="act idle">
+    <div class="act-title">Press “Run the story”</div>
+    <div class="act-sub">Three acts, one Grinch, zero leaked keys.</div>
+  </section>
+
+  <main>
+    <div class="col">
+      <section class="panel">
+        <h2>Pass tree <span class="legend"><i class="dot active"></i>active <i class="dot revoked"></i>revoked <i class="dot expired"></i>expired</span></h2>
+        <div id="tree" class="tree"><p class="empty">No passes yet. Elves hold nothing until a job starts.</p></div>
+      </section>
+
+      <section class="panel">
+        <h2>Pending approvals</h2>
+        <div id="approvals"><p class="empty">Nothing waiting on your phone.</p></div>
+      </section>
+
+      <section class="panel grinch" id="grinch-panel">
+        <h2>The Grinch's view</h2>
+        <div id="grinch"><p class="empty">The Grinch hasn't struck yet.</p></div>
+      </section>
+    </div>
+
+    <div class="col">
+      <section class="panel">
+        <h2>Live feed</h2>
+        <ol id="feed" class="feed"></ol>
+      </section>
+
+      <section class="panel">
+        <h2>Receipts <button id="replay" class="ghost">Replay</button></h2>
+        <p class="hint">Every request, in order. Names and pass ids only, no secret values.</p>
+        <ol id="receipts" class="receipts"></ol>
+      </section>
+    </div>
+  </main>
+
+  <div id="cards" class="cards" aria-live="polite"></div>
+  <script src="/static/app.js"></script>
+</body>
+</html>
