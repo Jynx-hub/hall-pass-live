@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import sys
 import tempfile
+import threading
 import time
 from typing import Any
 
@@ -27,14 +28,87 @@ def _money(c: int) -> str:
     return f"${c/100:,.0f}" if c % 100 == 0 else f"${c/100:,.2f}"
 
 
-def run_story(hp: HallPass, llm: Any = None, pace: float = 0.0, cfg: dict | None = None) -> dict:
+SPEEDS = ("slow", "normal", "step")
+NORMAL_FACTOR = 1.6 / 3.5  # "normal" = the old, faster demo pace
+
+
+class Playback:
+    """Thread-safe speed control for a running story: slow, normal, or step (wait for Next)."""
+
+    def __init__(self, speed: str = "slow") -> None:
+        self._lock = threading.Lock()
+        self._gate = threading.Event()
+        self.speed = speed if speed in SPEEDS else "slow"
+        self.paused = False
+        self.step = 0
+
+    def set_speed(self, speed: str) -> None:
+        if speed not in SPEEDS:
+            raise ValueError(f"speed must be one of {', '.join(SPEEDS)}")
+        with self._lock:
+            self.speed = speed
+            if speed != "step":
+                self._gate.set()  # release a story waiting on Next
+
+    def reset(self, speed: str | None = None) -> None:
+        with self._lock:
+            if speed in SPEEDS:
+                self.speed = speed
+            self._gate.clear()
+            self.paused = False
+            self.step = 0
+
+    def next(self) -> None:
+        self._gate.set()
+
+    def finish(self) -> None:
+        with self._lock:
+            self.paused = False
+            self._gate.set()
+
+    def wait_step(self, emit: Any) -> None:
+        """Block until Next is pressed (or speed leaves step mode)."""
+        with self._lock:
+            self.step += 1
+            n = self.step
+            self._gate.clear()
+            self.paused = True
+        emit("step_wait", step=n)
+        try:
+            while self.speed == "step" and not self._gate.wait(0.2):
+                pass
+        finally:
+            with self._lock:
+                self.paused = False
+                self._gate.clear()
+
+    def snapshot(self) -> dict:
+        return {"speed": self.speed, "paused": self.paused, "step": self.step}
+
+
+def run_story(hp: HallPass, llm: Any = None, pace: float = 0.0, cfg: dict | None = None,
+              control: Playback | None = None) -> dict:
     emit = hp.bus.emit
     cfg = demo_config.normalize(cfg)
     limit, budget, ttl = cfg["approval_limit_cents"], cfg["chief_budget_cents"], cfg["pass_minutes"] * 60
 
     def beat(n: float = 1.0) -> None:
-        if pace:
-            time.sleep(pace * n)
+        if control is None:
+            if pace:
+                time.sleep(pace * n)
+            return
+        if not pace:  # tests: never block
+            return
+        if control.speed == "step":
+            control.wait_step(emit)
+            return
+        # sleep in short slices so a switch to step/normal is noticed promptly
+        end = time.monotonic() + pace * n * (NORMAL_FACTOR if control.speed == "normal" else 1.0)
+        while (left := end - time.monotonic()) > 0:
+            if control.speed == "step":
+                control.wait_step(emit)
+                return
+            time.sleep(min(left, 0.2))
 
     hp.start()
     hp.configure(cfg)

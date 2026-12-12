@@ -51,7 +51,8 @@ body.grinch-time h1 { color: var(--grinch); }
 .act-sub { display: none; } /* the act subtitle is spoken by the narrator line */
 .act.flash .act-title { animation: slidein .5s ease-out; }
 .narrator { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 600; padding-left: 10px; border-left: 4px solid var(--green); }
-.narrator #narration { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.narrator #narration { font-size: 14px; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.narrator .paused { flex-shrink: 0; margin-left: auto; font: 600 12px var(--ui); white-space: nowrap; padding: 2px 9px; border-radius: 999px; background: #fdf3dc; color: #6b4a00; border: 1px solid var(--wait); animation: pulse 1.6s ease-in-out infinite; }
 .narrator.alarm { border-left-color: var(--accent); color: #8f1d24; }
 .narrator.good { color: #135c37; }
 .narrator.wait { border-left-color: var(--wait); color: #6b4a00; }
@@ -200,6 +201,14 @@ main { grid-column: 1 / -1; min-height: 0; display: grid; grid-template-columns:
 .toolbar .slider input { width: 80px; accent-color: var(--accent); }
 .toolbar .row { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
 .toolbar select, .gift-row input { font: inherit; font-size: 13px; padding: 3px 6px; border: 1px solid var(--line); border-radius: 7px; background: #fff; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.seg button { border: 0; border-radius: 0; padding: 3px 9px; font-size: 12px; font-weight: 600; color: var(--muted); }
+.seg button + button { border-left: 1px solid var(--line); }
+.seg button.on { background: var(--accent); color: #fff; }
+.toolbar .next { font-weight: 600; white-space: nowrap; }
+.toolbar .next:disabled { opacity: .45; cursor: default; }
+.toolbar .next.ready { background: var(--wait); border-color: var(--wait); color: #fff; animation: pulse 1.6s ease-in-out infinite; }
+@keyframes pulse { 50% { box-shadow: 0 0 0 4px #c98a1233; } }
 .control { margin-left: auto; }
 .control > summary { cursor: pointer; white-space: nowrap; font-weight: 600; display: flex; align-items: center; gap: 8px; list-style: none; }
 .control > summary::-webkit-details-marker { display: none; }

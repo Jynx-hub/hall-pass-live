@@ -67,8 +67,10 @@ class Approver(Protocol):
 class MockApprover:
     """Simulated phone: buzz, then auto-approve (dashboard buttons can beat it)."""
 
-    def __init__(self, buzz_seconds: float = 1.5, decision: str = "approve") -> None:
+    def __init__(self, buzz_seconds: float = 1.5, decision: str = "approve",
+                 buzz_provider: Callable[[], float] | None = None) -> None:
         self.buzz_seconds = buzz_seconds
+        self.buzz_provider = buzz_provider  # optional: read at wait time (e.g. follows playback speed)
         self.decision = decision
         self.sent: list[dict] = []
 
@@ -76,7 +78,7 @@ class MockApprover:
         self.sent.append({"req_id": req_id, "title": title, "message": message})
 
     def wait(self, req_id: str, book: ApprovalBook, timeout: float) -> dict | None:
-        got = book.wait(req_id, self.buzz_seconds)
+        got = book.wait(req_id, self.buzz_provider() if self.buzz_provider else self.buzz_seconds)
         if got:
             return got
         book.resolve(req_id, self.decision, via="mock-phone")

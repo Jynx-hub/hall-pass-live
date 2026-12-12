@@ -10,6 +10,7 @@
 
   function reset() {
     seq = 0; passes = []; seen.clear(); naughty.clear(); decoys.clear(); waiting.clear(); $("buzz").className = "buzz";
+    sayQ.length = 0; clearTimeout(sayT); sayT = null; lastQueued = ""; rotated = false; replayed = false;
     $("buzz").innerHTML = PHONE_IDLE; narrate("Waiting for Christmas Eve to begin…"); setProgress(0);
     $("feed").innerHTML = ""; $("receipts").innerHTML = ""; $("cards").innerHTML = RULE_IDLE; showTab("feed-pane");
     $("tree").innerHTML = '<p class="empty">No presents wrapped yet. Elves hold nothing until a job starts.</p>';
@@ -31,6 +32,77 @@
     $("narration").textContent = text;
     n.className = `narrator ${cls}`; void n.offsetWidth; n.classList.add("tick");
   }
+  // captions queue up so a burst of events still reads one sentence at a time
+  const sayQ = []; let sayT = null, lastQueued = "";
+  function say(text, cls = "") {
+    if (!text || text === lastQueued) return;
+    lastQueued = text;
+    if (speed === "step") { sayQ.length = 0; clearTimeout(sayT); sayT = null; narrate(text, cls); return; }  // paused step: show this step's sentence now
+    sayQ.push([text, cls]);
+    if (!sayT) drainSay();
+  }
+  function drainSay() {
+    const it = sayQ.shift();
+    if (!it) { sayT = null; return; }
+    narrate(...it);
+    sayT = setTimeout(drainSay, Math.max(700, (speed === "normal" ? 1800 : 2800) - 600 * sayQ.length));
+  }
+
+  // ---------- narrator captions: one plain sentence per step, what is happening and why it matters ----------
+  let rotated = false, replayed = false;
+  const limitNow = () => settingsNow.approval_limit_cents || 5000;
+  const holderOf = (msg) => ((/for ([^:(]+?)(?::| \(|$)/.exec(msg || "") || [])[1] || "").trim();
+  function caption(ev) {  // string = narrate it, null = stay quiet (another event explains it), undefined = raw text
+    const msg = ev.msg || "", amt = ev.amount_cents != null ? dollars(ev.amount_cents) : "";
+    switch (ev.kind) {
+      case "pass_issued": {
+        const who = holderOf(msg) || "an elf", cap = ev.limits && ev.limits.CARD, keys = ev.keys || [];
+        if (!ev.parent) return `Santa gives the ${who} a root pass: ${keys.join(", ").replace(/, ([^,]*)$/, " and $1")}, capped at the ${cap ? dollars(cap) + " " : ""}chief budget.`;
+        if (keys.includes("CARD")) return `The ${ev.actor || "chief elf"} gives the ${who} a smaller pass: card and store login, capped at ${dollars(cap || limitNow())}, so a hijacked ${who} can spend at most ${dollars(cap || limitNow())}.`;
+        if (keys.length === 1 && keys[0] === "TRACKING") return `The ${who} gets only TRACKING: it can check orders but can never spend money.`;
+        return `The ${ev.actor || "chief elf"} gives the ${who} a smaller pass holding only ${keys.join(", ")}.`;
+      }
+      case "decoy_planted": return "Hall Pass hides a fake decoy card in the pass; if it is ever used, we know exactly which pass leaked.";
+      case "pass_denied": return "A helper elf asked for more keys than its boss has. Passes only shrink, so Hall Pass refuses.";
+      case "store_login": return "Hall Pass logs in to the store for the elf, so the elf never sees the password or 2FA code.";
+      case "purchase_request":
+        if (rotated) return "The gift elf keeps shopping because its pass was quietly updated with the new card.";
+        return ev.amount_cents > limitNow()
+          ? `The ${ev.actor || "gift elf"} wants ${ev.item} for ${amt}, over the ${dollars(limitNow())} cap, so this one needs Santa's approval.`
+          : `The ${ev.actor || "gift elf"} wants ${ev.item} for ${amt}, under the ${dollars(limitNow())} cap, so no approval is needed.`;
+      case "purchase":
+        if (rotated) return null;
+        return ev.approved_by
+          ? `Bought ${ev.item} for ${amt}, with Santa's signed approval.`
+          : `Bought ${ev.item} for ${amt}: under the cap, so no approval was needed.`;
+      case "store_refused": return "This gift is over the cap, so the store demands Santa's signed approval.";
+      case "approval_signed": return "Hall Pass signs Santa's yes, so the store can check it really came from Santa.";
+      case "approval_requested": case "approval_granted": case "approval_denied": return null;
+      case "key_request": case "grinch_alarm":
+        return "The hijacked elf asks for a key it doesn't have: the Grinch alarm revokes its pass and rotates the card.";
+      case "decoy_taken": return "The Grinch grabs what looks like Santa's card, but it is the decoy.";
+      case "track": return "The delivery elf checks the order's tracking, the only thing its pass allows.";
+      case "key_rotated": rotated = true; return "The card is rotated, so any stolen copy of the old key is dead.";
+      case "old_key_replayed": return `The Grinch tries the old card key and gets ${ev.http_status || 401}: rotation worked.`;
+      case "pass_revoked":
+        return ev.actor === "grinch alarm" ? null : "Santa revokes the chief elf; revoking cascades to every pass under it.";
+      case "pass_expired": return "Passes expire on their own, so nothing stays open after the job is done.";
+      case "decoy_tripped": return "The Grinch used the decoy card, so we know exactly which pass leaked.";
+      case "say":
+        if (ev.actor === "grinch") return "The Grinch slips a poisoned note into the tracking feed to hijack the delivery elf.";
+        if (ev.actor === "chief elf") return "The chief elf reads the wishlist and plans which gifts to buy.";
+        if (ev.actor === "hall pass" || ev.actor === "Steven") return null;  // the log lines around it explain it
+        return undefined;
+      default: return undefined;
+    }
+  }
+  const ACT_CAPTION = {
+    1: () => "Act 1: Santa hands out passes, each a 1Password Environment holding only the keys that elf's job needs.",
+    2: () => `Act 2: a gift over the ${dollars(limitNow())} cap needs Santa's phone, not the elf, to say yes.`,
+    3: () => "Act 3: the Grinch hides a poisoned note in the tracking feed to hijack an elf.",
+    4: () => "Every request is replayed from the receipts, with names and ids only, never secret values.",
+  };
+
   function setProgress(act) {
     document.querySelectorAll("#acts li").forEach((li) => {
       const n = Number(li.dataset.act);
@@ -201,7 +273,7 @@
         a.className = `act a${ev.act}`;
         a.innerHTML = `<div class="act-num">Act ${esc(ev.act)}</div><div class="act-title">${esc(ev.title)}</div><div class="act-sub">${esc(ev.subtitle)}</div>`;
         void a.offsetWidth; a.classList.add("flash");
-        setProgress(Number(ev.act)); narrate(ev.subtitle || ev.title, "actnar");
+        setProgress(Number(ev.act)); say((ACT_CAPTION[ev.act] || (() => ev.subtitle || ev.title))(), "actnar");
         feed(esc(ev.title), "actline");
         document.body.classList.toggle("grinch-time", String(ev.title).toLowerCase().includes("grinch"));
         break;
@@ -209,14 +281,16 @@
       case "log": {
         const cls = ALARM.has(ev.kind) ? "alarm" : GOOD.has(ev.kind) ? "good" : "";
         const em = EMOJI[ev.kind] || EMOJI[String(ev.kind || "").replace(/_.*$/, "")] || "•";
-        feed(`<span class="em">${em}</span><span class="actor">${esc(ev.actor || "-")}</span>${esc(ev.msg)}`, cls);
+        feed(`<span class="em">${em}</span><span class="actor">${esc(ev.actor || "-")}</span>${esc(ev.msg)}`, cls, false);
+        const c = caption(ev);
+        if (c !== null) say(c === undefined ? `${ev.actor ? ev.actor + ": " : ""}${ev.msg}` : c, cls);
         break;
       }
       case "card": showCard(ev); break;
       case "tree": passes = ev.passes; renderTree(); break;
       case "approval_pending":
         waiting.add(ev.holder); renderTree();
-        narrate(`📳 ${ev.holder} wants ${ev.item} for ${dollars(ev.amount_cents)}: over the cap, so Santa's phone buzzes.`, "wait");
+        say(`📳 ${ev.holder} wants ${ev.item} for ${dollars(ev.amount_cents)}: over the cap, so Santa's phone buzzes.`, "wait");
         $("approvals").innerHTML = `<div class="approval" id="apr-${esc(ev.req_id)}">
           <div><small>order ${esc(ev.order_id)} · request ${esc(ev.req_id)} · via ntfy</small></div>
           <div class="actions"><button class="approve" data-req="${esc(ev.req_id)}" data-d="approve">Approve</button>
@@ -227,6 +301,9 @@
         waiting.clear(); renderTree();
         $("approvals").innerHTML = `<p class="empty">${esc(ev.req_id)}: <strong>${esc(ev.decision)}</strong> via ${esc(ev.via)}</p>`;
         unbuzz(ev.decision);
+        say(ev.decision === "approve" ? `Santa approved it from his phone (via ${ev.via}); the elf can never approve itself.`
+          : ev.decision === "timeout" ? "No answer from Santa, so nothing is bought; the elf can never approve itself."
+          : `Santa denied it (via ${ev.via}), and the elf has to respect that; it can never approve itself.`, ev.decision === "approve" ? "good" : "alarm");
         break;
       case "purchase":
         // the "bought …" log line already hit the feed; here we close out the approval it needed (incl. an
@@ -238,7 +315,7 @@
         break;
       case "grinch":
         (ev.revoked || []).forEach((id) => naughty.add(id)); renderTree();
-        feed(`🚨 <strong>Grinch alarm</strong>: revoked ${esc((ev.revoked || []).join(", ") || "nothing")}; rotated ${esc((ev.rotated || []).join(", ") || "nothing")}`, "alarm");
+        feed(`🚨 <strong>Grinch alarm</strong>: revoked ${esc((ev.revoked || []).join(", ") || "nothing")}; rotated ${esc((ev.rotated || []).join(", ") || "nothing")}`, "alarm", false);  // the key_request / grinch_alarm captions already explained it
         break;
       case "decoy":
         decoys.set(ev.pass_id, ev.state); renderTree();
@@ -263,6 +340,7 @@
         break;
       case "receipt_replay": {
         if (!$("receipts").children.length) showTab("log-pane");
+        if (!replayed) { replayed = true; say(ACT_CAPTION[4]()); }
         const li = document.createElement("li");
         li.textContent = ev.line; li.className = "flash";
         $("receipts").appendChild(li);
@@ -270,11 +348,13 @@
         break;
       }
       case "story_done":
-        feed(ev.ok ? "🎄 Christmas saved. Every check passed." : "Story finished with a failed check.", ev.ok ? "good" : "alarm");
+        feed(ev.ok ? "🎄 Christmas saved. Every check passed." : "Story finished with a failed check.", ev.ok ? "good" : "alarm", false);
+        say(ev.ok ? "🎄 Christmas saved: every check passed and no secret leaked." : "The story finished with a failed check; see Elf Radio for details.", ev.ok ? "good" : "alarm");
         document.body.classList.remove("grinch-time");
         if (ev.ok) { document.body.classList.add("saved"); setTimeout(() => document.body.classList.remove("saved"), 6000); }
         $("run").disabled = false; $("run").textContent = "🛷 Run Christmas Eve again";
         break;
+      case "step_wait": break;  // paused state comes from the playback snapshot on each poll
       default: // an event type this dashboard doesn't know yet: show it rather than drop it
         if (ev.msg) feed(`<span class="actor">${esc(ev.actor || ev.type)}</span>${esc(ev.msg)}`);
     }
@@ -293,7 +373,8 @@
       The store blocked a <b>$999.99</b> sled upgrade paid with the decoy card.<br>
       Only <b>${esc(ev.holder)}</b>'s pass ever held that card, so that's exactly where the leak came from.</div>`;
     if (slot) slot.innerHTML = html;
-    feed(`🎣 <strong>Decoy tripped</strong>: the leak came from ${esc(ev.holder)}'s pass`, "alarm");
+    feed(`🎣 <strong>Decoy tripped</strong>: the leak came from ${esc(ev.holder)}'s pass`, "alarm", false);
+    say(`The Grinch used the decoy card, and only ${ev.holder}'s pass ever held it, so we know exactly where the leak came from.`, "alarm");
   }
 
   // ---------- worst case: without vs with Hall Pass ----------
@@ -370,12 +451,42 @@
   }
   document.addEventListener("input", (e) => { if (e.target.closest("#toolbar")) refreshPanel(); });
 
+  // ---------- playback: Slow | Normal | Step, and Next ----------
+  const SPEEDS = ["slow", "normal", "step"];
+  let speed = SPEEDS.includes(localStorage.getItem("hallpass.speed")) ? localStorage.getItem("hallpass.speed") : "slow";
+  let paused = false;
+  function showPlayback(pb) {
+    if (pb) { paused = !!pb.paused; }
+    document.querySelectorAll("#speed [data-speed]").forEach((b) => {
+      const on = b.dataset.speed === speed; b.classList.toggle("on", on); b.setAttribute("aria-pressed", on);
+    });
+    const step = speed === "step";
+    $("next").hidden = !step;
+    $("next").disabled = !(step && paused);
+    $("next").classList.toggle("ready", step && paused);
+    $("paused").hidden = !(step && paused);
+  }
+  async function setSpeed(s) {
+    speed = s; localStorage.setItem("hallpass.speed", s); showPlayback();
+    try {
+      const r = await fetch("/api/story/speed", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ speed: s }) });
+      if (r.ok) showPlayback(await r.json());
+    } catch (e) { /* broker restarting; the next poll resyncs */ }
+  }
+  async function nextStep() {
+    if (!(speed === "step" && paused)) return;
+    paused = false; showPlayback();
+    // the reply can still say paused (the story thread hasn't moved yet); the next poll has the truth
+    try { await fetch("/api/story/next", { method: "POST" }); } catch (e) { /* keep polling */ }
+  }
+
   async function poll() {
     try {
       const r = await fetch(`/api/events?since=${seq}`);
       const data = await r.json();
       if (data.run !== run) { run = data.run; reset(); return; }
       for (const ev of data.events) { seq = ev.seq; try { handle(ev); } catch (e) { console.error("event", ev.type, e); } }
+      if (data.playback) showPlayback(data.playback);
     } catch (e) { /* broker restarting; keep polling */ }
     finally { setTimeout(poll, 400); }
   }
@@ -383,12 +494,15 @@
   document.addEventListener("click", async (e) => {
     const tab = e.target.closest(".tab");
     if (tab) { showTab(tab.dataset.tab); return; }
+    const sp = e.target.closest("#speed [data-speed]");
+    if (sp) { setSpeed(sp.dataset.speed); return; }
+    if (e.target.closest("#next")) { nextStep(); return; }
     const t = e.target.closest("[data-pass], [data-req], #run, #replay, #use-decoy, #surprise, #defaults, #add-gift, .rm");
     if (!t) return;
     if (t.id === "run") {
       t.disabled = true; t.textContent = "🛷 Sleigh in the air…";
       const r = await fetch("/api/story/start", { method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(readPanel()) });
+        body: JSON.stringify({ ...readPanel(), speed }) });
       if (!r.ok) { t.disabled = false; t.textContent = "🛷 Start Christmas Eve"; }
       else { cp().open = false; }
     } else if (t.id === "use-decoy") {
@@ -414,10 +528,18 @@
     }
   });
 
+  document.addEventListener("keydown", (e) => {  // Step mode: Space / → advances when paused
+    if ((e.key === " " || e.key === "ArrowRight") && speed === "step" && paused && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      const t = e.target;
+      if (t && (t.isContentEditable || (t.matches && t.matches("input, select, textarea")))) return;
+      e.preventDefault(); e.stopImmediatePropagation(); nextStep();
+    }
+  });
   document.addEventListener("keydown", (e) => {  // keyboard + agent friendly: Enter/Space on SVG buttons
     if ((e.key === "Enter" || e.key === " ") && e.target.matches && e.target.matches(".revoke-btn")) { e.preventDefault(); e.target.dispatchEvent(new MouseEvent("click", { bubbles: true })); }
   });
   fetch("/api/state").then((r) => r.json()).then((s) => { $("mode").textContent = `mode: ${s.mode}`; });
   loadPresets();
+  fetch("/api/story/playback").then((r) => r.json()).then((pb) => { if (SPEEDS.includes(pb.speed)) speed = pb.speed; showPlayback(pb); }).catch(() => showPlayback());  // adopt the server speed; never push ours on page load
   poll();
 })();

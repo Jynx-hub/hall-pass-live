@@ -30,7 +30,7 @@
         <div class="act-title">The workshop is quiet… for now</div>
         <div class="act-sub">Three acts, one Grinch, zero leaked keys.</div>
       </section>
-      <div id="narrator" class="narrator" aria-live="polite"><span class="mic">🎙️</span><span id="narration">Waiting for Christmas Eve to begin…</span></div>
+      <div id="narrator" class="narrator" aria-live="polite"><span class="mic">🎙️</span><span id="narration">Waiting for Christmas Eve to begin…</span><span id="paused" class="paused" hidden>⏸ Paused — press Next ▸ or Space</span></div>
     </div>
   </header>
 
@@ -88,6 +88,10 @@
       <select id="minutes" data-testid="pass-minutes" aria-label="Pass lifetime in minutes"><option>5</option><option selected>10</option><option>15</option><option>30</option></select> min</label>
     <label class="row">😈 Trick <select id="note" data-testid="grinch-note" aria-label="Which trick the Grinch plays"></select></label>
     <label class="row"><input id="decoys-on" type="checkbox" checked data-testid="decoys"> 🎣 Decoys</label>
+    <div id="speed" class="seg" role="group" aria-label="Story speed" data-testid="speed">
+      <button data-speed="slow" aria-pressed="true">Slow</button><button data-speed="normal" aria-pressed="false">Normal</button><button data-speed="step" aria-pressed="false">Step</button>
+    </div>
+    <button id="next" class="ghost next" data-testid="next-step" aria-label="Advance the story one step" hidden disabled>Next ▸</button>
     <button id="surprise" class="ghost" data-testid="surprise-me">🎲 Surprise me</button>
     <button id="defaults" class="ghost" data-testid="defaults">↺ Defaults</button>
     <details id="control" class="control">

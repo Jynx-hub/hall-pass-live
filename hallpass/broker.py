@@ -440,6 +440,10 @@ LLMS_TXT = """# Hall Pass
 - POST /api/revoke/{pass_id}: revoke a pass and everything under it.
 - POST /api/grinch/use-decoy: after Act 3, the Grinch tries the stolen card; the decoy trips.
 - POST /api/replay: replay the receipts.
+- Speed: "slow" (default), "normal" (the old, faster pace) or "step" (pause after each beat).
+  Pass {"speed":"step"} in the /api/story/start body, or POST /api/story/speed {"speed":"slow|normal|step"}.
+  In step mode the story emits `step_wait` and waits; POST /api/story/next advances one beat.
+  GET /api/story/playback -> {"speed","paused","step"}. Env HALLPASS_PACE sets seconds per beat (default 3.5).
 
 ## Rules
 - You will never receive a secret value from this API; don't ask for one.
@@ -450,7 +454,18 @@ LLMS_TXT = """# Hall Pass
 DASHBOARD_DIR = Path(__file__).resolve().parent.parent / "dashboard"
 
 
-def create_app(factory: Callable[[], HallPass] | None = None, pace: float = 1.6):
+DEFAULT_PACE = 3.5
+
+
+def _env_pace() -> float:
+    try:
+        v = float(os.environ.get("HALLPASS_PACE", DEFAULT_PACE))
+        return v if v >= 0 else DEFAULT_PACE
+    except ValueError:
+        return DEFAULT_PACE
+
+
+def create_app(factory: Callable[[], HallPass] | None = None, pace: float | None = None):
     from fastapi import Body, FastAPI, HTTPException
     from fastapi.responses import FileResponse, PlainTextResponse
 
@@ -458,9 +473,16 @@ def create_app(factory: Callable[[], HallPass] | None = None, pace: float = 1.6)
     from fastapi.staticfiles import StaticFiles
 
     from .ntfy import MockApprover
+    from .story import SPEEDS, Playback
+
+    if pace is None:
+        pace = _env_pace()
+    playback = Playback()
 
     def default_factory() -> HallPass:
-        approver = None if config.is_real() else MockApprover(buzz_seconds=6)
+        # slow/step: 10s buzz so the presenter can tap Approve; normal: 6s
+        approver = None if config.is_real() else MockApprover(
+            buzz_seconds=6, buzz_provider=lambda: 6 if playback.speed == "normal" else 10)
         db = config.db_path()
         if os.path.exists(db):  # one receipts log per story run, so Replay shows just this run
             os.remove(db)
@@ -514,6 +536,9 @@ def create_app(factory: Callable[[], HallPass] | None = None, pace: float = 1.6)
 
         from .story import run_story
 
+        speed = (settings or {}).get("speed")
+        if speed is not None and speed not in SPEEDS:
+            raise HTTPException(400, f"speed must be one of {', '.join(SPEEDS)}")
         with lock:
             t = holder["thread"]
             if t is not None and t.is_alive():
@@ -522,31 +547,50 @@ def create_app(factory: Callable[[], HallPass] | None = None, pace: float = 1.6)
             holder["run"] += 1
             holder["done"] = False
             h = holder["hp"]
-            cfg = demo_config.normalize(settings)
+            cfg = demo_config.normalize({k: v for k, v in (settings or {}).items() if k != "speed"})
+            playback.reset(speed)
 
             def runner():
                 try:
-                    run_story(h, llm=get_llm(h.redactor), pace=pace, cfg=cfg)
+                    run_story(h, llm=get_llm(h.redactor), pace=pace, cfg=cfg, control=playback)
                 except Exception as e:  # surface on the dashboard, never with values
                     h.bus.emit("log", kind="error", actor="story", msg=h.redactor.scrub(f"story failed: {e}"))
                 finally:
+                    playback.finish()
                     holder["done"] = True
 
             holder["thread"] = threading.Thread(target=runner, daemon=True)
             holder["thread"].start()
-        return {"run": holder["run"], "settings": cfg}
+        return {"run": holder["run"], "settings": cfg, "playback": playback.snapshot()}
+
+    @app.post("/api/story/speed", summary="Set playback speed: slow, normal or step")
+    def story_speed(body: dict | None = Body(None)):
+        try:
+            playback.set_speed((body or {}).get("speed"))
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        return {"speed": playback.speed, "paused": playback.paused}
+
+    @app.post("/api/story/next", summary="Step mode: advance the story one beat")
+    def story_next():
+        playback.next()
+        return {"ok": True, "paused": playback.paused}
+
+    @app.get("/api/story/playback", summary="Current playback speed and pause state")
+    def story_playback():
+        return playback.snapshot()
 
     @app.get("/api/events")
     def events(since: int = 0):
         if holder["hp"] is None:
-            return {"run": 0, "events": []}
-        return {"run": holder["run"], "events": holder["hp"].bus.since(since)}
+            return {"run": 0, "events": [], "playback": playback.snapshot()}
+        return {"run": holder["run"], "events": holder["hp"].bus.since(since), "playback": playback.snapshot()}
 
     @app.get("/api/state")
     def state():
         if holder["hp"] is None:
-            return {"mode": config.mode(), "passes": [], "pending": [], "run": 0}
-        return {**hp().state(), "run": holder["run"]}
+            return {"mode": config.mode(), "passes": [], "pending": [], "run": 0, "playback": playback.snapshot()}
+        return {**hp().state(), "run": holder["run"], "playback": playback.snapshot()}
 
     @app.post("/api/approvals/{req_id}/{decision}")
     def approve(req_id: str, decision: str):
