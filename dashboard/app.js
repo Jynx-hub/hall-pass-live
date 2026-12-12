@@ -108,7 +108,9 @@
   }
 
   // ---------- phone buzz ----------
+  let buzzTimer;
   function buzz(ev) {
+    clearTimeout(buzzTimer); // a quick second approval must not be hidden by the last one's fade-out
     const el = $("buzz");
     el.innerHTML = `<div class="phone"><div class="notch"></div><div class="ntf"><b>🎅 Santa's seal needed</b>
       ${esc(ev.holder)} wants <b>${esc(ev.item)}</b> for <b>${dollars(ev.amount_cents)}</b></div></div>
@@ -118,9 +120,10 @@
   function unbuzz(decision) {
     const el = $("buzz");
     if (!el.classList.contains("show")) return;
-    el.querySelector(".buzz-label").textContent = decision === "approve" ? "✅ Sealed: approved" : "🪨 Denied";
+    el.querySelector(".buzz-label").textContent =
+      decision === "approve" ? "✅ Sealed: approved" : decision === "timeout" ? "⌛ No answer: not bought" : "🪨 Denied";
     el.classList.add(decision === "approve" ? "ok" : "no");
-    setTimeout(() => { el.className = "buzz"; }, 1600);
+    buzzTimer = setTimeout(() => { el.className = "buzz"; }, 1600);
   }
 
   function showCard(ev) {
@@ -136,7 +139,8 @@
     go();
   }
 
-  const ALARM = new Set(["grinch_alarm", "pass_revoked", "pass_denied", "store_refused", "old_key_replayed", "key_rotated", "error"]);
+  const ALARM = new Set(["grinch_alarm", "pass_revoked", "pass_denied", "store_refused", "old_key_replayed", "key_rotated",
+    "purchase_denied", "purchase_failed", "track_denied", "approval_denied", "error"]);
   const GOOD = new Set(["purchase", "approval_granted", "approval_signed", "store_login"]);
 
   function handle(ev) {
@@ -168,16 +172,24 @@
         $("approvals").innerHTML = `<p class="empty">${esc(ev.req_id)}: <strong>${esc(ev.decision)}</strong> via ${esc(ev.via)}</p>`;
         unbuzz(ev.decision);
         break;
+      case "purchase":
+        // the "bought …" log line already hit the feed; here we close out the approval it needed (incl. an
+        // elf's ask-first preapproval, where buy() reuses the order id and the phone isn't buzzed again)
+        if (ev.approved_by) {
+          $("approvals").innerHTML = `<p class="empty">🎁 <strong>${esc(ev.item)}</strong> bought for ${dollars(ev.amount_cents)}
+            · order ${esc(ev.order_id)} · approved via ${esc(ev.approved_by)}</p>`;
+        }
+        break;
       case "grinch":
-        feed(`🚨 <strong>Grinch alarm</strong>: revoked ${esc(ev.revoked.join(", "))}; rotated ${esc(ev.rotated.join(", ") || "nothing")}`, "alarm");
+        feed(`🚨 <strong>Grinch alarm</strong>: revoked ${esc((ev.revoked || []).join(", ") || "nothing")}; rotated ${esc((ev.rotated || []).join(", ") || "nothing")}`, "alarm");
         break;
       case "grinch_view":
         $("grinch-panel").classList.add("struck");
         $("grinch").innerHTML = `<dl>
           <dt>Hijacked</dt><dd>${esc(ev.holder)}</dd>
-          <dt>Got</dt><dd>${esc(ev.got.join("; "))}</dd>
-          <dt>Keys usable</dt><dd>${ev.keys_usable.length ? esc(ev.keys_usable.join(", ")) : "none"}</dd>
-          <dt>Secret values</dt><dd class="zero">${ev.secret_values}</dd></dl>`;
+          <dt>Got</dt><dd>${esc((ev.got || []).join("; "))}</dd>
+          <dt>Keys usable</dt><dd>${(ev.keys_usable || []).length ? esc(ev.keys_usable.join(", ")) : "none"}</dd>
+          <dt>Secret values</dt><dd class="zero">${esc(ev.secret_values)}</dd></dl>`;
         break;
       case "receipt_replay": {
         const li = document.createElement("li");
@@ -190,6 +202,8 @@
         feed(ev.ok ? "🎄 Christmas saved. Every check passed." : "Story finished with a failed check.", ev.ok ? "good" : "alarm");
         $("run").disabled = false; $("run").textContent = "Run it again";
         break;
+      default: // an event type this dashboard doesn't know yet: show it rather than drop it
+        if (ev.msg) feed(`<span class="actor">${esc(ev.actor || ev.type)}</span>${esc(ev.msg)}`);
     }
   }
 
@@ -198,7 +212,7 @@
       const r = await fetch(`/api/events?since=${seq}`);
       const data = await r.json();
       if (data.run !== run) { run = data.run; reset(); return; }
-      for (const ev of data.events) { seq = ev.seq; handle(ev); }
+      for (const ev of data.events) { seq = ev.seq; try { handle(ev); } catch (e) { console.error("event", ev.type, e); } }
     } catch (e) { /* broker restarting; keep polling */ }
     finally { setTimeout(poll, 400); }
   }

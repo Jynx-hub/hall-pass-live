@@ -52,3 +52,22 @@ def test_dashboard_serves_and_runs_story(tmp_path):
     types = {e["type"] for e in evs}
     assert {"act", "card", "tree", "grinch", "grinch_view", "receipt_replay"} <= types
     assert c.post("/api/replay").json()["lines"]
+
+
+def test_dashboard_handles_every_event_type_the_backend_emits(hp):
+    """Run the whole story (Grinch rotate, elf purchases, approvals) and check app.js has a case for each type."""
+    import re
+    from pathlib import Path
+
+    from hallpass import story
+
+    story.run_story(hp, pace=0)
+    js = (Path(__file__).resolve().parent.parent / "dashboard" / "app.js").read_text()
+    handled = set(re.findall(r'case "([a-z_]+)"', js))
+    emitted = {e["type"] for e in hp.bus.history}
+    assert {"grinch", "purchase", "approval_pending", "approval_resolved", "story_done"} <= emitted
+    assert emitted <= handled, f"dashboard ignores: {emitted - handled}"
+    # the event types documented in events.py are covered too
+    from hallpass import events
+    documented = set(re.findall(r"[a-z_]+", events.__doc__.split("Types:")[1]))
+    assert documented <= handled, f"dashboard ignores: {documented - handled}"
