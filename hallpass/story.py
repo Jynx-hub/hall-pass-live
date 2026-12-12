@@ -29,7 +29,7 @@ def _money(c: int) -> str:
 
 
 SPEEDS = ("slow", "normal", "step")
-NORMAL_FACTOR = 1.6 / 3.5  # "normal" = the old, faster demo pace
+NORMAL_FACTOR = 0.25  # "normal" = brisk demo pace (about 2x the old normal)
 
 
 class Playback:
