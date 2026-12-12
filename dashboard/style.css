@@ -372,3 +372,114 @@ main { grid-template-columns: minmax(0, 1.75fr) minmax(320px, 1fr); gap: 20px; p
 html { background: #13263d; }
 .cards { left: 24px; right: auto; width: 380px; }
 .tree-svg { overflow: visible; }
+
+/* =====================================================================
+   Compact sizing pass: everything fits one 1440x900 screen, no page scroll.
+   Only the feed, logbook, Grinch panel and tree scroll/scale internally.
+   ===================================================================== */
+html, body { height: 100%; }
+body { font: 14px/1.45 var(--ui); height: 100vh; overflow: hidden; display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+  grid-template-rows: auto auto auto auto minmax(0, 1fr);
+  grid-template-areas: "hdr hdr" "act acts" "narr narr" "ctl ctl" "main main"; }
+header { grid-area: hdr; padding: 8px 20px; gap: 14px; }
+h1 { font-size: 22px; } h1 .sub { font-size: 14px; }
+.tagline { font-size: 12px; margin: 0; max-width: 720px; }
+.controls { gap: 8px; }
+.badge { font-size: 11px; padding: 2px 8px; }
+button { padding: 4px 10px; border-radius: 7px; }
+button.primary { padding: 6px 14px; font-size: 14px; }
+button.ghost { font-size: 12px; padding: 2px 8px; }
+button.revoke { font-size: 11px; }
+
+.act { grid-area: act; margin: 8px 8px 0 20px; padding: 8px 16px 12px; border-radius: 12px; box-shadow: 0 8px 22px #00000044; align-self: stretch; }
+.act::after { height: 5px; }
+.act-num { font-size: 11px; letter-spacing: 2px; }
+.act-title { font-size: 24px; line-height: 1.15; }
+.act-sub { font-size: 14px; }
+.acts { grid-area: acts; margin: 8px 20px 0 0; gap: 6px; grid-template-columns: 1fr 1fr; align-content: stretch; }
+.acts li { padding: 5px 10px; border-radius: 9px; font-size: 13px; display: flex; align-items: center; }
+.acts li b { width: 20px; height: 20px; font-size: 11px; margin-right: 6px; flex: none; }
+.acts li.now { box-shadow: 0 0 0 2px #ffd166; transform: none; }
+.narrator { grid-area: narr; margin: 8px 20px 0; padding: 7px 14px; gap: 10px; border-radius: 10px; border-left-width: 6px;
+  font: 600 15px/1.35 var(--ui); box-shadow: 0 6px 18px #00000033; }
+.narrator .mic { font-size: 18px; }
+
+/* control panel: slim strip; when opened it drops down over the stage instead of pushing it */
+.control { grid-area: ctl; margin: 8px 20px 0; border-radius: 10px; z-index: 40; }
+.control > summary { padding: 5px 14px; font-size: 14px; gap: 8px; }
+.sum-hint { font-size: 12px; }
+.chip-s { font-size: 11px; padding: 1px 7px; }
+.cp-grid { position: absolute; top: 100%; left: 0; right: 0; margin-top: 4px; background: var(--paper); border-radius: 10px;
+  box-shadow: 0 16px 40px #00000066; gap: 16px; padding: 10px 14px 12px; max-height: 70vh; overflow-y: auto; }
+.cp-col h3 { font-size: 13px; margin: 2px 0 6px; }
+.gift-row input, .control select { font-size: 13px; padding: 3px 6px; }
+.slider, .row { font-size: 13px; } .slider { margin-bottom: 6px; } .row { margin: 6px 0; }
+.note-preview { font-size: 12px; min-height: 2.4em; }
+.cp-actions .ghost { font-size: 12px; padding: 4px 10px; }
+.needs { font-size: 11px; }
+
+/* stage: tree | radio + logbook | phone + grinch, all inside the remaining height */
+main { grid-area: main; min-height: 0; padding: 8px 20px 10px; gap: 10px; align-items: stretch;
+  grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr) minmax(250px, .8fr); grid-template-rows: minmax(0, 1.1fr) minmax(0, 1fr); }
+main > .hero { grid-column: 1; grid-row: 1 / 3; }
+main > .rail { grid-column: 3; grid-row: 1 / 3; }
+main > :nth-child(3) { grid-column: 2; grid-row: 1; }
+main > :nth-child(4) { grid-column: 2; grid-row: 2; }
+.panel { padding: 10px 14px; border-radius: 12px; box-shadow: 0 8px 22px #00000033; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.panel h2 { font-size: 16px; margin: 0 0 6px; flex: none; }
+.panel h2 .live { font-size: 10px; }
+.legend { font-size: 11px; margin-top: 3px; }
+.dot { width: 7px; height: 7px; margin: 0 3px 0 7px; }
+.empty, .hint { font-size: 13px; } .hint { margin-bottom: 4px; flex: none; }
+.hero { min-height: 0; }
+.hero #tree { flex: 1; min-height: 0; display: flex; align-items: flex-start; justify-content: center; }
+.hero .tree-svg, .tree-svg { height: 100%; max-height: 100%; width: 100%; }
+.feed, .receipts { max-height: none; flex: 1; min-height: 0; overflow-y: auto; }
+.feed { font-size: 13px; } .feed li { padding: 3px 0; }
+.feed li.actline { font-size: 14px; padding-top: 6px; }
+.receipts li { font-size: 11px; padding: 2px 0; }
+
+.rail { gap: 10px; min-height: 0; display: flex; flex-direction: column; }
+.phone-panel { flex: none; }
+.phone-frame { width: 230px; padding: 22px 9px 12px; border-radius: 28px; border-width: 4px; box-shadow: 0 10px 24px #0000004d; }
+.phone-frame .notch { top: 7px; width: 56px; height: 10px; margin-left: -28px; }
+.phone-frame .screen { min-height: 150px; border-radius: 18px; padding: 10px 9px; gap: 8px; }
+.phone-frame .clock { font-size: 26px; }
+.phone-frame .clock small { font-size: 11px; margin-top: 2px; }
+.buzz .ntf { font-size: 13px; padding: 8px 10px; border-radius: 12px; }
+.buzz .ntf.idle, #approvals .empty { font-size: 12px; }
+.buzz .ntf .amt { font-size: 15px; }
+.buzz-label { font-size: 12px; padding: 3px 10px; }
+#approvals .actions button { padding: 7px; font-size: 14px; border-radius: 9px; }
+#approvals .approval { padding: 8px; gap: 6px; }
+.grinch { flex: 1; overflow-y: auto; }
+.grinch dl { font-size: 12px; gap: 4px 10px; }
+.grinch .zero { font-size: 15px; }
+.cancant, .blast { gap: 6px; margin-top: 8px; }
+.cancant > div, .blast .col { padding: 7px 9px; font-size: 12px; }
+.cancant .lbl, .blast .lbl { font-size: 10px; }
+.blast .amt { font-size: 22px; }
+.decoy-btn { margin-top: 8px; padding: 8px; font-size: 13px; }
+.decoy-hint { font-size: 11px; }
+.caught { margin-top: 8px; padding: 8px 10px; font-size: 12px; }
+.caught .big { font-size: 18px; }
+
+/* rulebook popups: small, docked bottom-right; only the newest shows its text, older ones fold to a title (hover to expand) */
+.cards { left: auto; right: 14px; bottom: 14px; width: 260px; gap: 4px; z-index: 30; }
+.card:not(:last-child) .body, .card:not(:last-child) .why { display: none; }
+.card:not(:last-child) { opacity: .85; padding: 4px 10px; }
+.card:not(:last-child):hover { opacity: 1; } .card:not(:last-child):hover .body { display: block; }
+.card { padding: 7px 10px; border-radius: 8px; border-top-width: 3px; box-shadow: 0 6px 16px rgba(0, 0, 0, .25); opacity: .96; }
+.card .why { font-size: 10px; }
+.card .title { font-size: 13px; margin: 1px 0 2px; }
+.panel h2 button { font-family: var(--ui); }
+.card .body { font-size: 12px; line-height: 1.35; }
+
+/* act title card: still a full-screen beat, but with sane type */
+.tc-num { font-size: 13px; letter-spacing: 5px; }
+.tc-title { font-size: 32px; line-height: 1.1; }
+.tc-sub { font-size: 16px; max-width: 640px; }
+
+@media (max-width: 1000px) { body { overflow: auto; height: auto; display: block; } main { grid-template-columns: 1fr; grid-template-rows: none; }
+  main > * { grid-column: auto !important; grid-row: auto !important; } .cp-grid { position: static; } }
