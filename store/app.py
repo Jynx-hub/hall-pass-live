@@ -30,7 +30,7 @@ import subprocess
 import sys
 from typing import Callable
 
-from fastapi import FastAPI, Header, HTTPException
+from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
 
@@ -152,6 +152,69 @@ class NoteBody(BaseModel):
     note: str
 
 
+_PAGE_CSS = """
+:root{--night:#0f2a1f;--snow:#f4efe6;--paper:#fffdf9;--ink:#1f2a24;--muted:#6b746e;--line:#e4ddd1;
+--red:#b3262e;--green:#1f7a4d;--gold:#ffd166;--amber:#e0a31c}
+*{box-sizing:border-box}body{margin:0;background:var(--snow);color:var(--ink);font:18px/1.5 Inter,system-ui,sans-serif}
+.lights{height:10px;background:radial-gradient(circle,#ff4d4d 0 3px,transparent 4px) 0 2px/60px 10px repeat-x,
+radial-gradient(circle,#ffd166 0 3px,transparent 4px) 20px 2px/60px 10px repeat-x,
+radial-gradient(circle,#5fd38d 0 3px,transparent 4px) 40px 2px/60px 10px repeat-x;background-color:var(--night)}
+header{background:var(--night);color:#fff;padding:22px 40px 26px;display:flex;justify-content:space-between;
+align-items:flex-end;gap:24px;flex-wrap:wrap}
+h1{font:800 clamp(34px,4vw,52px)/1.05 Fraunces,Georgia,serif;margin:0;letter-spacing:-1px}
+h1 small{display:block;font:600 18px Inter,sans-serif;color:var(--gold);letter-spacing:2px;text-transform:uppercase;margin-bottom:6px}
+nav a{color:#fff;text-decoration:none;font-weight:600;padding:8px 16px;border-radius:999px;border:2px solid #ffffff33;margin-left:8px}
+nav a.on{background:var(--gold);color:var(--night);border-color:var(--gold)}
+main{padding:28px 40px 60px;max-width:1200px}
+.caption{font-size:22px;font-weight:600;border-left:8px solid var(--gold);background:var(--paper);padding:12px 18px;
+border-radius:12px;margin:0 0 24px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:18px}
+.gift{background:var(--paper);border:2px solid var(--line);border-radius:18px;padding:20px;position:relative}
+.gift .em{font-size:44px}.gift h2{font:700 24px Fraunces,Georgia,serif;margin:6px 0}
+.gift .price{font:800 34px Inter,sans-serif}
+.tag{display:inline-block;font:800 13px Inter,sans-serif;letter-spacing:1px;text-transform:uppercase;padding:4px 10px;border-radius:999px}
+.tag.ok{background:#e3f3e9;color:var(--green)}.tag.seal{background:#fff1d0;color:#8a5d00}
+.gift.over{border-color:var(--amber)}
+table{border-collapse:separate;border-spacing:0;width:100%;background:var(--paper);border-radius:16px;overflow:hidden;border:2px solid var(--line)}
+th,td{padding:16px 20px;text-align:left;border-bottom:1px solid var(--line);font-size:20px}
+th{font:800 14px Inter,sans-serif;letter-spacing:1.5px;text-transform:uppercase;color:var(--muted);background:#faf6ee}
+td.mono{font-family:"JetBrains Mono",ui-monospace,Menlo,monospace;font-size:17px}td.amt{font-weight:800}
+tr:last-child td{border-bottom:0}.empty td{color:var(--muted);text-align:center;padding:40px}
+.lockbox{background:var(--paper);border:3px solid var(--red);border-radius:20px;padding:28px 32px;max-width:720px}
+.lockbox .big{font:800 44px Fraunces,Georgia,serif;color:var(--red)}
+.foot{color:var(--muted);font-size:15px;margin-top:22px}
+"""
+_FONTS = ('<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,700;'
+          '9..144,800&family=Inter:wght@400;600;800&family=JetBrains+Mono:wght@500&display=swap">')
+
+
+def _page(title: str, active: str, body: str, refresh: bool = False) -> str:
+    """Festive store page shell (same look as the Hall Pass dashboard). Callers escape their own data."""
+    nav = "".join(f'<a href="{href}" class="{"on" if key == active else ""}">{label}</a>'
+                  for key, href, label in (("catalog", "/catalog", "🎁 Catalog"), ("orders", "/orders", "📦 Orders")))
+    return ("<!doctype html><html lang=en><head><meta charset=utf-8>"
+            "<meta name=viewport content='width=device-width,initial-scale=1'>"
+            + ("<meta http-equiv=refresh content=2>" if refresh else "")
+            + f"<title>North Pole Gift Shop · {html.escape(title)}</title>{_FONTS}<style>{_PAGE_CSS}</style></head>"
+            f"<body><div class=lights></div><header><h1><small>North Pole Gift Shop</small>{html.escape(title)}</h1>"
+            f"<nav>{nav}</nav></header><main>{body}"
+            "<p class=foot>The store keeps only SHA-256 hashes of keys. No key or secret value is ever shown here.</p>"
+            "</main></body></html>")
+
+
+def _wants_html(request: Request) -> bool:
+    return "text/html" in request.headers.get("accept", "")
+
+
+_GIFT_EMOJI = {"socks": "🧦", "candy": "🍬", "drone": "🛸", "gingerbread": "🍪", "skates": "⛸️", "cocoa": "☕",
+               "mitten": "🧤", "sled": "🛷", "train": "🚂", "book": "📚", "bear": "🧸", "lego": "🧱"}
+
+
+def _gift_emoji(item: str) -> str:
+    low = item.lower()
+    return next((e for k, e in _GIFT_EMOJI.items() if k in low), "🎁")
+
+
 def _sha(v: str) -> str:
     return hashlib.sha256(v.encode()).hexdigest()
 
@@ -204,8 +267,20 @@ def create_app(password: str | None = None, totp_seed: str | None = None,
         return {"session": s}
 
     @app.get("/catalog")
-    def catalog():
-        return settings["catalog"]
+    def catalog(request: Request):
+        # Agents and StoreClient get JSON; a browser (Accept: text/html) gets the festive shop window.
+        if not _wants_html(request):
+            return settings["catalog"]
+        limit = settings["limit"]
+        cards = "".join(
+            f'<div class="gift {"over" if c["amount_cents"] > limit else ""}"><div class=em>{_gift_emoji(c["item"])}</div>'
+            f'<h2>{html.escape(c["item"])}</h2><div class=price>${c["amount_cents"]/100:.2f}</div>'
+            + (f'<span class="tag seal">📳 needs Santa\'s seal</span>' if c["amount_cents"] > limit
+               else '<span class="tag ok">✓ elf can buy</span>') + "</div>"
+            for c in settings["catalog"])
+        cap = (f'<p class=caption>🎙️ Elves can buy anything up to <b>${limit/100:.2f}</b> on their own. '
+               "Anything pricier buzzes Santa's phone, and the store checks his signed approval.</p>")
+        return HTMLResponse(_page("The shop window", "catalog", cap + f"<div class=grid>{cards}</div>"))
 
     @app.post("/purchase")
     def purchase(body: PurchaseBody, authorization: str | None = Header(None),
@@ -229,18 +304,28 @@ def create_app(password: str | None = None, totp_seed: str | None = None,
 
     @app.get("/orders", response_class=HTMLResponse)
     def orders_page():
+        limit = settings["limit"]
         rows = "".join(
-            f"<tr><td>{html.escape(o['order_id'])}</td><td>{html.escape(o['item'])}</td>"
-            f"<td>${o['amount_cents']/100:.2f}</td><td>{html.escape(o['status'])}</td></tr>"
-            for o in orders.values()) or '<tr><td colspan="4">No orders yet. The elves are shopping…</td></tr>'
-        return ("<!doctype html><meta charset=utf-8><meta http-equiv=refresh content=2>"
-                "<title>North Pole Gift Shop</title><style>body{font:18px system-ui;background:#0b3d2e;color:#fff;"
-                "padding:2rem}table{border-collapse:collapse;width:100%}td,th{padding:.6rem;border-bottom:1px solid "
-                "#ffffff33;text-align:left}h1{color:#ffd166}</style><h1>🎁 North Pole Gift Shop: orders</h1>"
-                f"<table><tr><th>Order</th><th>Gift</th><th>Price</th><th>Status</th></tr>{rows}</table>")
+            f"<tr><td class=mono>{html.escape(o['order_id'])}</td>"
+            f"<td>{_gift_emoji(o['item'])} {html.escape(o['item'])}</td>"
+            f"<td class=amt>${o['amount_cents']/100:.2f}</td>"
+            + ('<td><span class="tag seal">🔏 sealed by Santa</span></td>' if o["amount_cents"] > limit
+               else '<td><span class="tag ok">✓ under the cap</span></td>')
+            + f"<td>📦 {html.escape(o['status'])}</td></tr>"
+            for o in orders.values()) or '<tr class=empty><td colspan="5">No orders yet. The elves are shopping…</td></tr>'
+        cap = (f"<p class=caption>🎙️ {len(orders)} gift(s) packed. Every order id is single-use, so a reused order "
+               "(or a replayed approval) is refused with HTTP 409.</p>")
+        return _page("Orders", "orders", cap + "<table><tr><th>Order</th><th>Gift</th><th>Price</th><th>Approval</th>"
+                     f"<th>Status</th></tr>{rows}</table>", refresh=True)
 
     @app.get("/track/{order_id}")
-    def track(order_id: str, x_tracking_key: str | None = Header(None)):
+    def track(order_id: str, request: Request, x_tracking_key: str | None = Header(None)):
+        if not x_tracking_key and _wants_html(request):
+            # A browser has no tracking key: show why, instead of a bare 401 JSON blob.
+            body = (f"<div class=lockbox><div class=big>🔒 Locked</div><p>Tracking for order "
+                    f"<b>{html.escape(order_id)}</b> needs the TRACKING key, and only an elf holding a live hall pass "
+                    "gets Hall Pass to use it. A stolen or rotated key gets <b>HTTP 401</b>.</p></div>")
+            return HTMLResponse(_page("Sleigh tracking", "", body), status_code=401)
         check_key("TRACKING", x_tracking_key)
         if order_id not in orders:
             raise HTTPException(404, "no such order")
