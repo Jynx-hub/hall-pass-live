@@ -6,7 +6,7 @@ PY := $(VENV)/bin/python
 PORT ?= 8000
 STORE_PORT ?= 8001
 
-.PHONY: venv test demo dev leakcheck replay clean
+.PHONY: venv test demo dev leakcheck live-check replay clean
 
 venv:
 	@if [ -x "$(UV)" ]; then \
@@ -33,6 +33,11 @@ dev:
 
 leakcheck:
 	HALLPASS_MODE=mock $(PY) scripts/leakcheck.py
+
+# Real 1Password + Grok, end to end. Needs op signed in (or OP_SERVICE_ACCOUNT_TOKEN) and XAI_API_KEY.
+# Step 7 makes one tiny billed Grok call; LIVE_CHECK_SKIP_GROK=1 skips it. Prints no secret values.
+live-check:
+	HALLPASS_MODE=real $(PY) scripts/live_check.py
 
 replay:
 	$(PY) -m hallpass.receipts replay

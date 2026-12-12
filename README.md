@@ -67,15 +67,20 @@ and the dashboard both render.
 | Phone approval | simulated buzz, then auto-approve (dashboard buttons can beat it) | ntfy push with Approve/Deny action buttons, reply topic polled; dashboard fallback |
 | Keys / network | none needed | `op` signed in, xAI key, ntfy topics |
 
-`op` commands used: `environment create|delete`, `environment secret create|edit <NAME> - --environment <id>`
-(JSON on stdin), `environment secret get --reveal --format=json`, `environment secret list`, `item get --otp`.
+`op` commands used (2.43.0): `environment create -` / `environment delete -` (name / id as JSON on stdin),
+`environment list`, `environment secret create|edit <NAME> - --environment <id>` (`{"value": ...}` on stdin;
+concealed by default), `environment secret get <NAME> --environment <id> --reveal --format=json` (dotenv
+fallback), `environment secret list <id>` (no `--reveal`), `item get <item> --otp --vault <OP_VAULT>`.
 
 ## Env vars (names only)
 
 `HALLPASS_MODE`, `XAI_API_KEY`, `GROK_MODEL` (default `grok-4.7`), `OP_SERVICE_ACCOUNT_TOKEN` (optional),
-`HALLPASS_OP_VAULT` (id of the 1Password Environment that holds the master `CARD` / `TRACKING` /
-`STORE_PASSWORD`), `HALLPASS_STORE_ITEM` (item with the store TOTP), `HALLPASS_APPROVAL_SECRET`,
-`NTFY_SERVER` (default `https://ntfy.sh`), `NTFY_TOPIC`, `NTFY_REPLY_TOPIC`, `STORE_URL`.
+`HALLPASS_OP_VAULT` (despite the name: the id of the 1Password **Environment** "Santa's Vault" that holds the
+master `CARD` / `TRACKING` / `STORE_PASSWORD`), `HALLPASS_STORE_ITEM` (item with the store TOTP, default name
+"North Pole Store"), `OP_VAULT` (the 1Password **vault** holding the demo items, default `Hall Pass Demo`),
+`HALLPASS_APPROVAL_SECRET`, `NTFY_SERVER` (default `https://ntfy.sh`), `NTFY_TOPIC`, `NTFY_REPLY_TOPIC`,
+`STORE_URL`, and for the demo store in real mode only `STORE_PASSWORD` / `STORE_TOTP_SEED` (default: the fake
+constants the seed script writes into 1Password).
 
 Set them in your shell. This repo never uses `.env` files.
 
@@ -89,6 +94,40 @@ make leakcheck   # runs the demo with known fake secrets, scans stdout/logs/DB/e
 make dev         # dashboard http://localhost:8000 + store :8001  (ports taken? make dev PORT=8100 STORE_PORT=8101)
 make replay      # replay the receipts DB from the last dashboard run
 ```
+
+## Live mode setup
+
+1. **Sign `op` in yourself** (desktop-app integration), or `export OP_SERVICE_ACCOUNT_TOKEN=...` for a
+   service account that can create Environments and write to the demo vault. Hall Pass never signs in.
+2. **Seed 1Password** (idempotent, fake values only; prints ids and names, never values):
+   ```bash
+   .venv/bin/python scripts/seed_demo_vault.py
+   ```
+   It creates the vault `OP_VAULT` ("Hall Pass Demo"), the Login item "North Pole Store" (fake password +
+   TOTP seeded with `FAKE_TOTP_SEED`, matching the local store), the item "North Pole Card", and the
+   Environment "Santa's Vault" with `CARD` / `TRACKING` / `STORE_PASSWORD`. Items are built from
+   `op item template get` and piped to `op item create --vault <vault> -`, so values never touch argv.
+   Re-run it after a real-mode demo to reset the Grinch-rotated `CARD`.
+3. **Export what it printed**, plus Grok:
+   ```bash
+   export HALLPASS_OP_VAULT=<environment id>  HALLPASS_STORE_ITEM="North Pole Store"  OP_VAULT="Hall Pass Demo"
+   export XAI_API_KEY=...   # optional GROK_MODEL (default grok-4.7)
+   ```
+4. **`make live-check`** runs `scripts/live_check.py` with `HALLPASS_MODE=real` and prints PASS / FAIL / SKIP
+   per step, never a value: env/auth booleans; create a pass Environment and write a secret; read it back
+   (match yes/no); a subset sub-pass (superset denied); rotate the demo card in 1Password and confirm the
+   in-process local store gives the old key 401 and the new key 200; delete everything (cascade) and
+   confirm it is gone from `op environment list`; one Grok function call holding only a pass id (prints the
+   model and tool name; this one call bills, `LIVE_CHECK_SKIP_GROK=1` skips it); and, if seeded, a store
+   login with the password from the Environment plus a TOTP from `op item get --otp`. Steps 2-6 use a
+   throwaway source Environment, and a `finally` block deletes anything left behind. Exits 1 on any FAIL.
+5. Then `HALLPASS_MODE=real make dev` for the dashboard run.
+
+With an LLM present the chief plans through function calls (`plan_gift`, `finish`, and `request_pass` /
+`sub_pass` / `revoke_pass` when given its own pass) and the gift elf shops through `buy_gift` /
+`ask_approval` / `list_catalog` (`agents/tools.py`). Tool arguments are ids, names and amounts; tool results
+carry ids and statuses only; the loop is capped at 8 model calls; any Grok error falls back to the script.
+The delivery elf stays scripted on purpose: it is the naive elf the Act 3 injection fools.
 
 Layout: `hallpass/` (broker, passes, op client, grinch, ntfy, receipts, story), `agents/` (chief, gift,
 delivery elves, Grok client), `store/` (demo store + client), `dashboard/`, `tests/`, `scripts/leakcheck.py`.
