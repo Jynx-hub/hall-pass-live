@@ -41,12 +41,18 @@ class HallPass:
         self.grinch = GrinchAlarm(self.passes, self.op, self._on_rotate)
         self._sessions: dict[str, str] = {}
         self._old_values: dict[str, str] = {}
+        self._preapproved: dict[tuple[str, str], tuple[str, int, str, str]] = {}  # (pass, order) -> (item, cents, signed, via)
         self._orders = itertools.count(1)
         self._approvals = itertools.count(1)
         self._started = False
         self.redactor.add(approvals_token.get_secret().decode())
         if isinstance(self.op, MockOpClient):
             self.redactor.add(self.op.items[self.op.store_item]["totp_seed"])
+        else:  # real mode: the seed lives in 1Password; scrub the copy the demo store is configured with
+            from store.app import login_config
+
+            for v in login_config():
+                self.redactor.add(v)
 
     # ---------- plumbing ----------
     def _reveal(self, env_id: str, name: str) -> str:
@@ -77,7 +83,7 @@ class HallPass:
 
     def _on_rotate(self, key: str, new_value: str) -> None:
         self.redactor.add(new_value)
-        self.store.register_key(key, new_value)
+        self.store.rotate_key(key, new_value)  # store swaps the hash; the old key now gets 401
 
     # ---------- passes ----------
     def issue_root(self, holder: str, keys: set[str], limits: dict[str, int], ttl: float = 900) -> str:
@@ -140,7 +146,8 @@ class HallPass:
         return session
 
     # ---------- elf tools ----------
-    def buy(self, pass_id: str, item: str, amount_cents: int) -> dict:
+    def buy(self, pass_id: str, item: str, amount_cents: int, order_id: str | None = None) -> dict:
+        """order_id: an id returned by preapprove() for this pass, item and amount (skips the 2nd buzz)."""
         actor = self._holder(pass_id)
         try:
             p = self.passes.require_active(pass_id)
@@ -150,13 +157,20 @@ class HallPass:
         if not {"CARD", "STORE_LOGIN"} <= p.keys:
             self.log("purchase_denied", actor, "buy refused: pass can't shop", pass_id, item=item)
             return {"ok": False, "error": "this pass cannot buy"}
-        order_id = f"o{next(self._orders):03d}"
+        pre = self._preapproved.pop((pass_id, order_id), None) if order_id else None
+        if pre is not None and pre[:2] != (item, amount_cents):
+            pre = None  # approval was for something else: ask again under a fresh order id
+        if pre is None:
+            order_id = f"o{next(self._orders):03d}"
         self.log("purchase_request", actor, f"wants {item} for ${amount_cents/100:.2f}", pass_id,
                  order_id=order_id, item=item, amount_cents=amount_cents)
         session = self._session_for(pass_id)
         card_value = self.passes.read_secret(pass_id, "CARD")["CARD"]
         status, body = self.store.purchase(session, card_value, order_id, item, amount_cents)
         approved_by = None
+        if status == 402 and pre is not None:
+            signed, approved_by = pre[2], pre[3]
+            status, body = self.store.purchase(session, card_value, order_id, item, amount_cents, signed)
         if status == 402:
             self.log("store_refused", "store", f"${amount_cents/100:.2f} is over the $50 limit: "
                      "signed approval required", pass_id, order_id=order_id, http_status=402)
@@ -201,6 +215,24 @@ class HallPass:
         self.log("approval_signed", "hall pass", f"minted HMAC approval for {order_id} "
                  f"(${amount_cents/100:.2f}, expires in 120s)", pass_id, order_id=order_id)
         return signed, via
+
+    def preapprove(self, pass_id: str, item: str, amount_cents: int) -> dict:
+        """Ask Steven before buying. The signed token stays here; the caller gets an order id only."""
+        actor = self._holder(pass_id)
+        try:
+            p = self.passes.require_active(pass_id)
+        except PassError as e:
+            return {"approved": False, "error": str(e)}
+        if not {"CARD", "STORE_LOGIN"} <= p.keys:
+            return {"approved": False, "error": "this pass cannot buy"}
+        order_id = f"o{next(self._orders):03d}"
+        self.log("purchase_request", actor, f"asks first: {item} for ${amount_cents/100:.2f}", pass_id,
+                 order_id=order_id, item=item, amount_cents=amount_cents)
+        approval = self.request_approval(pass_id, order_id, item, amount_cents)
+        if approval is None:
+            return {"approved": False, "order_id": order_id}
+        self._preapproved[(pass_id, order_id)] = (item, amount_cents, *approval)
+        return {"approved": True, "order_id": order_id, "via": approval[1]}
 
     def track(self, pass_id: str, order_id: str) -> dict:
         actor = self._holder(pass_id)

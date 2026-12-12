@@ -37,6 +37,12 @@ class StoreClient:
                            json={"name": name, "sha256": hashlib.sha256(value.encode()).hexdigest()})
         r.raise_for_status()
 
+    def rotate_key(self, name: str, value: str) -> None:
+        """Swap the store's accepted hash for `name`; the previous key gets 401 from now on."""
+        r = self.http.post("/admin/rotate", headers=self._admin(),
+                           json={"name": name, "sha256": hashlib.sha256(value.encode()).hexdigest()})
+        r.raise_for_status()
+
     def plant_note(self, order_id: str, note: str) -> None:
         self.http.post("/admin/carrier-note", headers=self._admin(),
                        json={"order_id": order_id, "note": note}).raise_for_status()

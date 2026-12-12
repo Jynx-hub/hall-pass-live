@@ -64,3 +64,19 @@ def test_admin_endpoints_need_hallpass_hmac():
     r = sc.http.post("/admin/register-key", json={"name": "CARD", "sha256": "x"},
                      headers={"X-Hallpass-Admin": "nope"})
     assert r.status_code == 401
+
+
+def test_real_mode_store_login_from_env_mock_ignores_it(monkeypatch):
+    seed = totp.new_seed()
+    monkeypatch.setenv("STORE_PASSWORD", "fake-env-store-pw")
+    monkeypatch.setenv("STORE_TOTP_SEED", seed)
+    mock = StoreClient(TestClient(create_app(approval_secret=SECRET)))
+    assert mock.login(config.FAKE_STORE_PASSWORD, totp.code_for(config.FAKE_TOTP_SEED))[0] == 200
+    monkeypatch.setenv("HALLPASS_MODE", "real")
+    real = StoreClient(TestClient(create_app(approval_secret=SECRET)))
+    assert real.login(config.FAKE_STORE_PASSWORD, totp.code_for(config.FAKE_TOTP_SEED))[0] == 401
+    assert real.login("fake-env-store-pw", totp.code_for(seed))[0] == 200
+    monkeypatch.delenv("STORE_PASSWORD")
+    monkeypatch.delenv("STORE_TOTP_SEED")
+    dflt = StoreClient(TestClient(create_app(approval_secret=SECRET)))  # real mode, unset -> fake defaults
+    assert dflt.login(config.FAKE_STORE_PASSWORD, totp.code_for(config.FAKE_TOTP_SEED))[0] == 200
