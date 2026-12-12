@@ -9,11 +9,12 @@
   const dollars = (c) => "$" + (c / 100).toFixed(2);
 
   function reset() {
-    seq = 0; passes = []; seen.clear(); $("buzz").className = "buzz";
+    seq = 0; passes = []; seen.clear(); naughty.clear(); $("buzz").className = "buzz";
     $("feed").innerHTML = ""; $("receipts").innerHTML = ""; $("cards").innerHTML = "";
-    $("tree").innerHTML = '<p class="empty">No passes yet. Elves hold nothing until a job starts.</p>';
-    $("approvals").innerHTML = '<p class="empty">Nothing waiting on your phone.</p>';
-    $("grinch").innerHTML = '<p class="empty">The Grinch hasn\'t struck yet.</p>';
+    $("tree").innerHTML = '<p class="empty">No presents wrapped yet. Elves hold nothing until a job starts.</p>';
+    $("approvals").innerHTML = '<p class="empty">Nothing waiting for Santa\'s seal. Gifts over $50 buzz his phone.</p>';
+    $("grinch").innerHTML = '<p class="empty">The Grinch is lurking. He hasn\'t struck yet.</p>';
+    document.body.classList.remove("saved", "grinch-time");
     $("grinch-panel").classList.remove("struck");
   }
 
@@ -28,6 +29,7 @@
   const SVGNS = "http://www.w3.org/2000/svg";
   const NODE_W = 262, NODE_H = 104, GAP_X = 26, GAP_Y = 64, PAD = 14;
   const seen = new Map(); // pass_id -> last status, to animate new nodes and status changes
+  const naughty = new Set(); // passes the Grinch alarm revoked (the rest were just grounded by Santa)
 
   function svg(tag, attrs = {}, text) {
     const el = document.createElementNS(SVGNS, tag);
@@ -73,27 +75,28 @@
       const parent = pos[p.parent_id]; const me = pos[p.pass_id];
       if (!parent || !me) return;
       const x1 = parent.x + NODE_W / 2, y1 = parent.y + NODE_H, x2 = me.x + NODE_W / 2, y2 = me.y, my = (y1 + y2) / 2;
-      edges.append(svg("path", { d: `M${x1},${y1} C${x1},${my} ${x2},${my} ${x2},${y2}`, class: `edge ${p.status}` }));
+      edges.append(svg("path", { d: `M${x1},${y1} C${x1},${my} ${x2},${my} ${x2},${y2}`, class: `edge ${p.status} ${p.status === "revoked" && !naughty.has(p.pass_id) ? "grounded" : ""}` }));
     });
 
     passes.forEach((p) => {
       const at = pos[p.pass_id]; if (!at) return;
       const prev = seen.get(p.pass_id);
-      const cls = ["pnode", p.status, prev === undefined ? "is-new" : "", prev && prev !== p.status ? "changed" : ""].join(" ");
+      const cls = ["pnode", p.status, p.status === "revoked" && !naughty.has(p.pass_id) ? "grounded" : "", prev === undefined ? "is-new" : "", prev && prev !== p.status ? "changed" : ""].join(" ");
       seen.set(p.pass_id, p.status);
       const g = svg("g", { class: cls, transform: `translate(${at.x},${at.y})` });
       const isRoot = !pos[p.parent_id];
       g.append(svg("rect", { class: "box", width: NODE_W, height: NODE_H, rx: 12 }));
       g.append(svg("rect", { class: "bar", width: 8, height: NODE_H, rx: 4 }));
       // ribbon: a pass is a wrapped present
-      const icon = p.status === "revoked" ? "🪨" : p.status === "expired" ? "✅" : isRoot ? "🛷" : "🎁";
+      const bad = p.status === "revoked" && naughty.has(p.pass_id);
+      const icon = p.status === "revoked" ? (bad ? "🪨" : "🔒") : p.status === "expired" ? "✅" : isRoot ? "🛷" : "🎁";
       g.append(svg("text", { class: "icon", x: 22, y: 38 }, icon));
       g.append(svg("text", { class: "who", x: 56, y: 32 }, p.holder.length > 15 ? p.holder.slice(0, 14) + "…" : p.holder));
       g.append(svg("text", { class: "pid", x: 56, y: 52 }, p.pass_id));
       g.append(svg("text", { class: "keys", x: 22, y: 82 }, keyLine(p)));
       if (p.status === "revoked") {
-        const stamp = svg("g", { class: "stamp", transform: `translate(${NODE_W - 70},${NODE_H / 2}) rotate(-12)` });
-        stamp.append(svg("rect", { x: -52, y: -16, width: 104, height: 30, rx: 4 }), svg("text", { x: 0, y: 6 }, "NAUGHTY"));
+        const stamp = svg("g", { class: `stamp ${bad ? "" : "grounded"}`, transform: `translate(${NODE_W - 70},${NODE_H / 2}) rotate(-12)` });
+        stamp.append(svg("rect", { x: -52, y: -16, width: 104, height: 30, rx: 4 }), svg("text", { x: 0, y: 6 }, bad ? "NAUGHTY" : "GROUNDED"));
         g.append(stamp);
       } else if (p.status === "expired") {
         g.append(svg("text", { class: "status-txt", x: NODE_W - 12, y: 24 }, "DELIVERED"));
@@ -129,7 +132,7 @@
   function showCard(ev) {
     const el = document.createElement("div");
     el.className = "card";
-    el.innerHTML = `<div class="why">Why we did this</div><div class="title">${esc(ev.title)}</div><p class="body">${esc(ev.body)}</p>`;
+    el.innerHTML = `<div class="why">📜 From Santa's rulebook</div><div class="title">${esc(ev.title)}</div><p class="body">${esc(ev.body)}</p>`;
     $("cards").appendChild(el);
     while ($("cards").children.length > 3) $("cards").firstChild.remove();
     let left = 9000, started = Date.now(), timer;
@@ -139,6 +142,12 @@
     go();
   }
 
+  const EMOJI = {
+    pass_issued: "🎁", pass_expired: "✅", pass_revoked: "🪨", pass_denied: "🚫", key_request: "🔑",
+    store_login: "🔐", purchase_request: "🛒", purchase: "🎁", purchase_denied: "🚫", purchase_failed: "⚠️",
+    store_refused: "✋", approval_requested: "📳", approval_signed: "🔏", approval_granted: "🔏", approval_denied: "🙅",
+    grinch_alarm: "🚨", key_rotated: "🎀", old_key_replayed: "🪨", track: "🛷", track_denied: "🚫", error: "⚠️",
+  };
   const ALARM = new Set(["grinch_alarm", "pass_revoked", "pass_denied", "store_refused", "old_key_replayed", "key_rotated",
     "purchase_denied", "purchase_failed", "track_denied", "approval_denied", "error"]);
   const GOOD = new Set(["purchase", "approval_granted", "approval_signed", "store_login"]);
@@ -151,11 +160,13 @@
         a.innerHTML = `<div class="act-num">Act ${esc(ev.act)}</div><div class="act-title">${esc(ev.title)}</div><div class="act-sub">${esc(ev.subtitle)}</div>`;
         void a.offsetWidth; a.classList.add("flash");
         feed(esc(ev.title), "actline");
+        document.body.classList.toggle("grinch-time", String(ev.title).toLowerCase().includes("grinch"));
         break;
       }
       case "log": {
         const cls = ALARM.has(ev.kind) ? "alarm" : GOOD.has(ev.kind) ? "good" : "";
-        feed(`<span class="actor">${esc(ev.actor || "-")}</span>${esc(ev.msg)}`, cls);
+        const em = EMOJI[ev.kind] || EMOJI[String(ev.kind || "").replace(/_.*$/, "")] || "•";
+        feed(`<span class="em">${em}</span><span class="actor">${esc(ev.actor || "-")}</span>${esc(ev.msg)}`, cls);
         break;
       }
       case "card": showCard(ev); break;
@@ -181,6 +192,7 @@
         }
         break;
       case "grinch":
+        (ev.revoked || []).forEach((id) => naughty.add(id)); renderTree();
         feed(`🚨 <strong>Grinch alarm</strong>: revoked ${esc((ev.revoked || []).join(", ") || "nothing")}; rotated ${esc((ev.rotated || []).join(", ") || "nothing")}`, "alarm");
         break;
       case "grinch_view":
@@ -189,7 +201,8 @@
           <dt>Hijacked</dt><dd>${esc(ev.holder)}</dd>
           <dt>Got</dt><dd>${esc((ev.got || []).join("; "))}</dd>
           <dt>Keys usable</dt><dd>${(ev.keys_usable || []).length ? esc(ev.keys_usable.join(", ")) : "none"}</dd>
-          <dt>Secret values</dt><dd class="zero">${esc(ev.secret_values)}</dd></dl>`;
+          <dt>Secret values</dt><dd class="zero">${esc(ev.secret_values)}</dd></dl>
+          ${ev.secret_values === 0 && !(ev.keys_usable || []).length ? '<div class="coal">🪨 All the Grinch got was a lump of coal.</div>' : ""}`;
         break;
       case "receipt_replay": {
         const li = document.createElement("li");
@@ -200,7 +213,9 @@
       }
       case "story_done":
         feed(ev.ok ? "🎄 Christmas saved. Every check passed." : "Story finished with a failed check.", ev.ok ? "good" : "alarm");
-        $("run").disabled = false; $("run").textContent = "Run it again";
+        document.body.classList.remove("grinch-time");
+        if (ev.ok) { document.body.classList.add("saved"); setTimeout(() => document.body.classList.remove("saved"), 6000); }
+        $("run").disabled = false; $("run").textContent = "🛷 Run Christmas Eve again";
         break;
       default: // an event type this dashboard doesn't know yet: show it rather than drop it
         if (ev.msg) feed(`<span class="actor">${esc(ev.actor || ev.type)}</span>${esc(ev.msg)}`);
@@ -221,9 +236,9 @@
     const t = e.target.closest("[data-pass], [data-req], #run, #replay");
     if (!t) return;
     if (t.id === "run") {
-      t.disabled = true; t.textContent = "Story running…";
+      t.disabled = true; t.textContent = "🛷 Sleigh in the air…";
       const r = await fetch("/api/story/start", { method: "POST" });
-      if (!r.ok) { t.disabled = false; t.textContent = "Run the story"; }
+      if (!r.ok) { t.disabled = false; t.textContent = "🛷 Start Christmas Eve"; }
     } else if (t.id === "replay") {
       $("receipts").innerHTML = "";
       await fetch("/api/replay", { method: "POST" });
