@@ -8,7 +8,8 @@ Rules:
   * a sub-pass's keys must be a subset of its parent's keys
   * a sub-pass's limits must be <= its parent's limits (it inherits any it omits)
   * a sub-pass cannot outlive its parent
-  * revoking a pass revokes every descendant (cascade)
+  * revoking a pass revokes every descendant (cascade); children's Environments are deleted
+    before their parent's, so a parent never disappears while a child still holds its copies
 """
 from __future__ import annotations
 
@@ -18,7 +19,7 @@ from dataclasses import dataclass, field
 from typing import Callable
 
 from . import config
-from .op_client import OpClient
+from .op_client import OpClient, OpError
 
 
 class PassError(Exception):
@@ -64,10 +65,13 @@ class Pass:
 
 class PassManager:
     def __init__(self, op: OpClient, clock: Callable[[], float] = time.time,
-                 reveal: Callable[[str, str], str] | None = None) -> None:
+                 reveal: Callable[[str, str], str] | None = None, source_env_id: str | None = None) -> None:
         self.op = op
+        # Environment the master secrets are copied from (live_check points this at a throwaway one)
+        self.source_env_id = source_env_id or op.source_env_id
         self.clock = clock
         self.passes: dict[str, Pass] = {}
+        self.delete_failures: list[str] = []  # pass ids whose Environment delete failed (retry/cleanup later)
         self._ids = itertools.count(1)
         # reveal(env_id, name) -> value; the broker passes one that registers values with the Redactor
         self._reveal = reveal or op.get_secret
@@ -80,10 +84,14 @@ class PassManager:
             raise PassError(f"unknown keys: {sorted(unknown)}")
         pass_id = f"pass_{next(self._ids):03d}_{holder.split()[0].lower()}"
         env_id = self.op.create_environment(f"hallpass-{pass_id}")
-        for key in sorted(keys):
-            for secret_name in config.KEY_SECRETS[key]:
-                value = self._reveal(self.op.source_env_id, secret_name)
-                self.op.create_secret(env_id, secret_name, value)
+        try:
+            for key in sorted(keys):
+                for secret_name in config.KEY_SECRETS[key]:
+                    value = self._reveal(self.source_env_id, secret_name)
+                    self.op.create_secret(env_id, secret_name, value)
+        except Exception:
+            self.op.delete_environment(env_id)  # don't strand a half-filled Environment in 1Password
+            raise
         expires = self.clock() + ttl
         if parent is not None:
             expires = min(expires, parent.expires_at)
@@ -133,8 +141,12 @@ class PassManager:
         return p
 
     def _close(self, p: Pass, status: str) -> None:
-        p.status = status
-        self.op.delete_environment(p.env_id)
+        p.status = status  # dead to Hall Pass first, so nothing reads it while the delete runs
+        try:
+            self.op.delete_environment(p.env_id)
+        except OpError:
+            # keep cascading: one failed delete must not leave the rest of the tree alive
+            self.delete_failures.append(p.pass_id)
 
     def revoke(self, pass_id: str) -> list[str]:
         """Revoke a pass and every descendant. Returns ids that changed state."""

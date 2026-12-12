@@ -13,8 +13,12 @@ ENV_VARS = [
     "XAI_API_KEY",              # Grok key; absent -> scripted planner
     "GROK_MODEL",               # default grok-4.7
     "OP_SERVICE_ACCOUNT_TOKEN", # optional, read by the op CLI itself
-    "HALLPASS_OP_VAULT",        # real mode: id of the 1Password Environment holding master secrets
-    "HALLPASS_STORE_ITEM",      # real mode: 1Password item with the store login TOTP
+    "HALLPASS_OP_VAULT",        # real mode: id of the source 1Password ENVIRONMENT ("Santa's Vault") holding
+                                #   the master CARD / TRACKING / STORE_PASSWORD (historical name: not a vault)
+    "HALLPASS_STORE_ITEM",      # real mode: 1Password item (in OP_VAULT) with the store login TOTP
+    "OP_VAULT",                 # real mode: 1Password vault holding the demo items (default "Hall Pass Demo")
+    "STORE_PASSWORD",           # real mode, demo store only: accepted login password (default: fake constant)
+    "STORE_TOTP_SEED",          # real mode, demo store only: accepted TOTP seed (default: fake constant)
     "HALLPASS_APPROVAL_SECRET", # HMAC secret for approval tokens (random per process if unset)
     "NTFY_SERVER",              # default https://ntfy.sh
     "NTFY_TOPIC",               # alerts topic (phone subscribes)
@@ -50,6 +54,10 @@ def is_real() -> bool:
 
 def grok_model() -> str:
     return os.environ.get("GROK_MODEL", "grok-4.7")
+
+
+def op_vault() -> str:
+    return os.environ.get("OP_VAULT", "").strip() or "Hall Pass Demo"
 
 
 def store_url() -> str:
