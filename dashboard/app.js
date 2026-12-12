@@ -11,7 +11,7 @@
   function reset() {
     seq = 0; passes = []; seen.clear(); naughty.clear(); decoys.clear(); waiting.clear(); $("buzz").className = "buzz";
     $("buzz").innerHTML = PHONE_IDLE; narrate("Waiting for Christmas Eve to begin…"); setProgress(0);
-    $("feed").innerHTML = ""; $("receipts").innerHTML = ""; $("cards").innerHTML = "";
+    $("feed").innerHTML = ""; $("receipts").innerHTML = ""; $("cards").innerHTML = RULE_IDLE; showTab("feed-pane");
     $("tree").innerHTML = '<p class="empty">No presents wrapped yet. Elves hold nothing until a job starts.</p>';
     $("approvals").innerHTML = '<p class="empty">Nothing waiting for Santa\'s seal. Gifts over $50 buzz his phone.</p>';
     $("grinch").innerHTML = '<p class="empty">The Grinch is lurking. He hasn\'t struck yet.</p>';
@@ -19,7 +19,12 @@
     $("grinch-panel").classList.remove("struck");
   }
 
-  // ---------- story beats: narrator caption, act progress, title card ----------
+  // ---------- story beats: narrator caption and act progress (all inline in the top bar) ----------
+  const RULE_IDLE = '<span class="why">📜 Rulebook</span> Each pass holds only the keys that elf\'s job needs. A helper\'s pass is always smaller than its boss\'s.';
+  function showTab(id) {
+    document.querySelectorAll(".tab").forEach((b) => { const on = b.dataset.tab === id; b.classList.toggle("on", on); b.setAttribute("aria-selected", on); });
+    document.querySelectorAll(".pane").forEach((p) => { p.hidden = p.id !== id; });
+  }
   const PHONE_IDLE = '<div class="ntf idle">🔕 No requests. Gifts over the cap buzz here.</div>';
   function narrate(text, cls = "") {
     const n = $("narrator");
@@ -32,23 +37,12 @@
       li.className = n < act ? "done" : n === act ? "now" : "";
     });
   }
-  let tcTimer;
-  function titleCard(ev) {
-    const t = $("titlecard");
-    const m = String(ev.title).match(/^(Act \d+|Epilogue):\s*(.*)$/);
-    t.querySelector(".tc-num").textContent = m ? m[1] : `Act ${ev.act}`;
-    t.querySelector(".tc-title").textContent = m ? m[2] : ev.title;
-    t.querySelector(".tc-sub").textContent = ev.subtitle || "";
-    t.className = `titlecard a${ev.act}`; void t.offsetWidth; t.classList.add("show");
-    clearTimeout(tcTimer); tcTimer = setTimeout(() => t.classList.remove("show"), 2400);
-  }
-
-  function feed(html, cls = "") {
+  function feed(html, cls = "", speak = cls !== "actline") {
     const li = document.createElement("li");
     li.className = cls; li.innerHTML = html;
     $("feed").appendChild(li);
     $("feed").scrollTop = $("feed").scrollHeight;
-    if (cls !== "actline") narrate([...li.childNodes].map((n) => n.textContent).join(" ").replace(/\s+/g, " ").trim(), cls);
+    if (speak) narrate([...li.childNodes].map((n) => n.textContent).join(" ").replace(/\s+/g, " ").trim(), cls);
   }
 
   // ---------- pass tree (SVG) ----------
@@ -140,12 +134,9 @@
       if (d) {
         const badge = svg("g", { class: `decoy-badge ${d}`, transform: `translate(${NODE_W - 4},${NODE_H - 14})` });
         badge.append(svg("circle", { cx: -10, cy: -1, r: 12 }), svg("text", { x: -10, y: 4 }, d === "tripped" ? "🚨" : "🎣"));
-        badge.append(svg("title", {}, d === "planted" ? "A unique fake card hidden in this pass. Hall Pass never uses it: any use means a leak from here."
-          : d === "stolen" ? "The hijacked elf grabbed this decoy. The Grinch thinks it's Santa's card." : "The Grinch used the decoy. The store blocked it and named this pass as the leak."));
         g.append(badge);
       }
       if (p.status === "active" && waiting.has(p.holder)) g.append(svg("text", { class: "wait-txt", x: NODE_W / 2, y: -10 }, "⏳ WAITING FOR SANTA'S SEAL"));
-      g.append(svg("title", {}, `${p.holder} (${p.pass_id}), ${p.status}. Keys: ${keyLine(p)}. ${wc.text}.`));
       g.setAttribute("data-testid", `pass-${p.pass_id}`);
       g.setAttribute("aria-label", `${p.holder} pass, ${p.status}, ${wc.text}`);
       if (p.status === "revoked") {
@@ -185,17 +176,12 @@
     buzzTimer = setTimeout(() => { el.className = "buzz"; el.innerHTML = PHONE_IDLE; }, 2600);
   }
 
+  // rulebook tip: shown inline in the tree card and kept in the feed
   function showCard(ev) {
-    const el = document.createElement("div");
-    el.className = "card";
-    el.innerHTML = `<div class="why">📜 From Santa's rulebook</div><div class="title">${esc(ev.title)}</div><p class="body">${esc(ev.body)}</p>`;
-    $("cards").appendChild(el);
-    while ($("cards").children.length > 3) $("cards").firstChild.remove();
-    let left = 9000, started = Date.now(), timer;
-    const go = () => { started = Date.now(); timer = setTimeout(() => { el.classList.add("out"); setTimeout(() => el.remove(), 450); }, left); };
-    el.addEventListener("mouseenter", () => { clearTimeout(timer); left -= Date.now() - started; el.classList.add("paused"); });
-    el.addEventListener("mouseleave", () => { el.classList.remove("paused"); go(); });
-    go();
+    const el = $("cards");
+    el.innerHTML = `<span class="why">📜 Rulebook</span><span class="title">${esc(ev.title)}:</span>${esc(ev.body)}`;
+    el.classList.remove("tick"); void el.offsetWidth; el.classList.add("tick");
+    feed(`<span class="em">📜</span><b>${esc(ev.title)}</b>: ${esc(ev.body)}`, "rule", false);
   }
 
   const EMOJI = {
@@ -215,7 +201,7 @@
         a.className = `act a${ev.act}`;
         a.innerHTML = `<div class="act-num">Act ${esc(ev.act)}</div><div class="act-title">${esc(ev.title)}</div><div class="act-sub">${esc(ev.subtitle)}</div>`;
         void a.offsetWidth; a.classList.add("flash");
-        setProgress(Number(ev.act)); titleCard(ev); narrate(ev.subtitle || ev.title, "actnar");
+        setProgress(Number(ev.act)); narrate(ev.subtitle || ev.title, "actnar");
         feed(esc(ev.title), "actline");
         document.body.classList.toggle("grinch-time", String(ev.title).toLowerCase().includes("grinch"));
         break;
@@ -276,6 +262,7 @@
           <div id="decoy-slot">${decoys.get(ev.pass_id) === "stolen" ? decoyButtonHtml(ev.holder) : ""}</div>`;
         break;
       case "receipt_replay": {
+        if (!$("receipts").children.length) showTab("log-pane");
         const li = document.createElement("li");
         li.textContent = ev.line; li.className = "flash";
         $("receipts").appendChild(li);
@@ -328,7 +315,7 @@
       <input class="g-for" value="${esc(g.for)}" placeholder="for" aria-label="Who it's for">
       <span class="dollar">$</span><input class="g-price" type="number" min="1" step="1" value="${Math.round(g.amount_cents / 100)}" aria-label="Price in dollars">
       <span class="needs"></span>
-      <button class="ghost rm" aria-label="Remove gift" title="Remove">✕</button>`;
+      <button class="ghost rm" aria-label="Remove gift">✕</button>`;
     return li;
   }
   function fillPanel(c) {
@@ -381,7 +368,7 @@
       fillPanel(presets.defaults);
     } catch (e) { /* panel stays hidden-ish; run still works with defaults */ }
   }
-  document.addEventListener("input", (e) => { if (e.target.closest("#control")) refreshPanel(); });
+  document.addEventListener("input", (e) => { if (e.target.closest("#toolbar")) refreshPanel(); });
 
   async function poll() {
     try {
@@ -394,6 +381,8 @@
   }
 
   document.addEventListener("click", async (e) => {
+    const tab = e.target.closest(".tab");
+    if (tab) { showTab(tab.dataset.tab); return; }
     const t = e.target.closest("[data-pass], [data-req], #run, #replay, #use-decoy, #surprise, #defaults, #add-gift, .rm");
     if (!t) return;
     if (t.id === "run") {
@@ -416,7 +405,7 @@
     } else if (t.classList.contains("rm")) {
       t.closest(".gift-row").remove(); refreshPanel();
     } else if (t.id === "replay") {
-      $("receipts").innerHTML = "";
+      $("receipts").innerHTML = ""; showTab("log-pane");
       await fetch("/api/replay", { method: "POST" });
     } else if (t.dataset.req) {
       await fetch(`/api/approvals/${t.dataset.req}/${t.dataset.d}`, { method: "POST" });
