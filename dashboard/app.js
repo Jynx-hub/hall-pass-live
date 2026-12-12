@@ -112,8 +112,8 @@
   function feed(html, cls = "", speak = cls !== "actline") {
     const li = document.createElement("li");
     li.className = cls; li.innerHTML = html;
-    $("feed").appendChild(li);
-    $("feed").scrollTop = $("feed").scrollHeight;
+    $("feed").prepend(li);  // newest at the top
+    $("feed").scrollTop = 0;
     if (speak) narrate([...li.childNodes].map((n) => n.textContent).join(" ").replace(/\s+/g, " ").trim(), cls);
   }
 
