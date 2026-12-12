@@ -9,27 +9,22 @@
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
-  <div class="snow" aria-hidden="true"></div>
-  <div class="lights" aria-hidden="true"></div>
-  <header>
+  <!-- top bar: brand + act rail + run, then the current act and the narrator line -->
+  <header class="topbar" aria-label="Story so far">
     <div class="brand">
-      <h1>🎄 Hall Pass <span class="sub">· Santa's Workshop</span></h1>
-      <p class="tagline">AI elves hold Santa's keys only while they work, never more than they need, and Santa seals anything big.</p>
+      <h1>🎄 Hall Pass</h1>
+      <span class="sub">Santa's Workshop</span>
     </div>
-    <div class="controls">
-      <span id="mode" class="badge">mode: …</span>
-      <button id="run" class="primary" data-testid="start-run" aria-label="Start a run with the control panel settings">🛷 Start Christmas Eve</button>
-    </div>
-  </header>
-
-  <!-- the stage: act title card + act rail + narrator -->
-  <section class="stage" aria-label="Story so far">
     <ol id="act-rail" class="act-rail" aria-label="Acts">
       <li data-act="1"><b>1</b> Santa grants passes</li>
       <li data-act="2"><b>2</b> The elf shops</li>
       <li data-act="3"><b>3</b> The Grinch strikes</li>
       <li data-act="4"><b>✓</b> Receipts</li>
     </ol>
+    <div class="controls">
+      <span id="mode" class="badge">mode: …</span>
+      <button id="run" class="primary" data-testid="start-run" aria-label="Start a run with the control panel settings">🛷 Start Christmas Eve</button>
+    </div>
     <div id="act" class="act idle">
       <div class="act-num">Christmas Eve, 11:00 PM</div>
       <div class="act-title">The workshop is quiet… for now</div>
@@ -38,80 +33,88 @@
     <div id="narrator" class="narrator" aria-live="polite" data-testid="narrator">
       <span class="nar-em">🎙️</span><span class="nar-text">Narrator: every elf gets a hall pass: a tiny, temporary key ring. Watch what happens when the Grinch steals one.</span>
     </div>
+  </header>
+
+  <!-- left 7 columns: the pass tree -->
+  <section class="card-box hero">
+    <h2>🎁 The Pass Tree <span class="legend"><i class="dot active"></i>active <i class="dot waiting"></i>waiting for Santa <i class="dot revoked"></i>revoked <i class="dot grounded"></i>grounded <i class="dot expired"></i>delivered</span></h2>
+    <p class="hint">Each pass is a wrapped present: only the keys that elf's job needs, with a spending cap. A helper's pass is always smaller than its boss's.</p>
+    <div id="tree" class="tree"><p class="empty">No presents wrapped yet. Elves hold nothing until a job starts.</p></div>
   </section>
 
-  <details id="control" class="control" data-testid="control-panel">
-    <summary>🎛️ Santa's Control Panel <span class="sum-hint">change the numbers so every run is different</span>
-      <span id="settings-chips" class="settings-chips" aria-label="Settings used by the current run"></span></summary>
-    <div class="cp-grid">
-      <div class="cp-col">
-        <h3>🎁 Wishlist</h3>
-        <ul id="wishlist" class="wishlist" aria-label="Wishlist"></ul>
-        <datalist id="gift-ideas"></datalist>
-        <button id="add-gift" class="ghost" data-testid="add-gift">+ add a gift</button>
-      </div>
-      <div class="cp-col">
-        <h3>🔏 Limits</h3>
-        <label class="slider">Santa's seal needed above <b id="limit-val">$50</b>
-          <input id="limit" type="range" min="10" max="200" step="5" value="50" data-testid="approval-limit" aria-label="Approval limit in dollars"></label>
-        <label class="slider">Chief elf's total budget <b id="budget-val">$200</b>
-          <input id="budget" type="range" min="50" max="1000" step="10" value="200" data-testid="chief-budget" aria-label="Chief elf budget in dollars"></label>
-        <label class="row">Passes melt after
-          <select id="minutes" data-testid="pass-minutes" aria-label="Pass lifetime in minutes"><option>5</option><option selected>10</option><option>15</option><option>30</option></select> min</label>
-      </div>
-      <div class="cp-col">
-        <h3>😈 The Grinch's trick</h3>
-        <select id="note" data-testid="grinch-note" aria-label="Which trick the Grinch plays"></select>
-        <p id="note-preview" class="note-preview"></p>
-        <label class="row"><input id="decoys-on" type="checkbox" checked data-testid="decoys"> 🎣 Hide decoy cards in each elf's stocking</label>
-        <div class="cp-actions">
-          <button id="surprise" class="ghost" data-testid="surprise-me">🎲 Surprise me</button>
-          <button id="defaults" class="ghost" data-testid="defaults">↺ Defaults</button>
+  <!-- right 5 columns: phone + rulebook note, then the feed / logbook / Grinch tabs -->
+  <aside class="side">
+    <section class="card-box phone-card" aria-label="Santa's phone">
+      <div id="buzz" class="buzz phone-mock" aria-live="assertive">
+        <div class="notch"></div>
+        <div class="screen">
+          <div class="clock">11:59</div>
+          <div class="ntf-slot" id="phone-ntf"><div class="lock">🎅<br>Santa's phone<br><small>Gifts over the limit buzz here.</small></div></div>
+          <div id="approvals"><p class="empty">Nothing waiting for Santa's seal. Gifts over $50 buzz his phone.</p></div>
         </div>
+        <div class="buzz-label">📵 Quiet</div>
       </div>
-    </div>
-  </details>
-
-  <main>
-    <section class="panel hero">
-      <h2>🎁 The Pass Tree <span class="legend"><i class="dot active"></i>active <i class="dot waiting"></i>waiting for Santa <i class="dot revoked"></i>revoked <i class="dot grounded"></i>grounded <i class="dot expired"></i>delivered</span></h2>
-      <p class="hint">Each pass is a wrapped present: only the keys that elf's job needs, with a spending cap. A helper's pass is always smaller than its boss's.</p>
-      <div id="tree" class="tree"><p class="empty">No presents wrapped yet. Elves hold nothing until a job starts.</p></div>
+      <div class="phone-side">
+        <h2>📱 Santa's phone</h2>
+        <p class="hint">Anything over the limit buzzes here. Santa approves or denies; the store checks his signed, one-time approval.</p>
+        <div id="cards" class="rulebook" aria-live="polite"><p class="empty">📜 Santa's rulebook: notes appear here as the story runs.</p></div>
+      </div>
     </section>
 
-    <aside class="side">
-      <section class="phone-wrap" aria-label="Santa's phone">
-        <div id="buzz" class="buzz phone-mock" aria-live="assertive">
-          <div class="notch"></div>
-          <div class="screen">
-            <div class="clock">11:59</div>
-            <div class="ntf-slot" id="phone-ntf"><div class="lock">🎅<br>Santa's phone<br><small>Gifts over the limit buzz here.</small></div></div>
-            <div id="approvals"><p class="empty">Nothing waiting for Santa's seal. Gifts over $50 buzz his phone.</p></div>
-          </div>
-          <div class="buzz-label">📵 Quiet</div>
-        </div>
-      </section>
-
-      <section class="panel grinch" id="grinch-panel">
-        <h2>😈 Grinch's View <span class="sub2">what a stolen key can and can't do</span></h2>
+    <section class="card-box tabs-card">
+      <div class="tabs" role="tablist">
+        <button id="tab-feed" class="tab on" role="tab" data-tab="feed" aria-selected="true">📻 Elf Radio <span class="live">● LIVE</span></button>
+        <button id="tab-receipts" class="tab" role="tab" data-tab="receipts" aria-selected="false">📜 Logbook</button>
+        <button id="tab-grinch" class="tab" role="tab" data-tab="grinch" aria-selected="false">😈 Grinch's View</button>
+      </div>
+      <div class="tab-panel on" data-panel="feed">
+        <ol id="feed" class="feed"></ol>
+      </div>
+      <div class="tab-panel" data-panel="receipts">
+        <p class="hint">Every request, in order. Names and pass ids only: you can replay everything and leak nothing.
+          <button id="replay" class="ghost" data-testid="replay" aria-label="Replay every receipt">↺ Replay the night</button></p>
+        <ol id="receipts" class="receipts"></ol>
+      </div>
+      <div class="tab-panel grinch" data-panel="grinch" id="grinch-panel">
+        <p class="hint">What a stolen key can and can't do, and the worst case without vs with Hall Pass.</p>
         <div id="grinch"><p class="empty">The Grinch is lurking. He hasn't struck yet.</p></div>
-      </section>
-    </aside>
-  </main>
-
-  <section class="lower">
-    <section class="panel">
-      <h2>📻 Elf Radio <span class="live">● LIVE</span></h2>
-      <ol id="feed" class="feed"></ol>
+      </div>
     </section>
-    <section class="panel">
-      <h2>📜 Santa's Logbook <button id="replay" class="ghost" data-testid="replay" aria-label="Replay every receipt">↺ Replay the night</button></h2>
-      <p class="hint">Every request, in order. Names and pass ids only: you can replay everything and leak nothing.</p>
-      <ol id="receipts" class="receipts"></ol>
-    </section>
-  </section>
+  </aside>
 
-  <div id="cards" class="cards" aria-live="polite"></div>
+  <!-- bottom: one toolbar for demo controls, decoys and the worst-case meter -->
+  <footer id="toolbar" class="toolbar" aria-label="Santa's Control Panel">
+    <label class="tb-item">🔏 Seal over <b id="limit-val">$50</b>
+      <input id="limit" type="range" min="10" max="200" step="5" value="50" data-testid="approval-limit" aria-label="Approval limit in dollars"></label>
+    <label class="tb-item">Budget <b id="budget-val">$200</b>
+      <input id="budget" type="range" min="50" max="1000" step="10" value="200" data-testid="chief-budget" aria-label="Chief elf budget in dollars"></label>
+    <label class="tb-item">Pass life
+      <select id="minutes" data-testid="pass-minutes" aria-label="Pass lifetime in minutes"><option>5</option><option selected>10</option><option>15</option><option>30</option></select> min</label>
+    <label class="tb-item">😈 <select id="note" data-testid="grinch-note" aria-label="Which trick the Grinch plays"></select></label>
+    <label class="tb-item"><input id="decoys-on" type="checkbox" checked data-testid="decoys"> 🎣 Decoys</label>
+    <span id="worst-meter" class="worst-meter zero" data-testid="worst-case-meter" aria-live="polite">⚠ Worst case: $0</span>
+    <details id="control" class="control" data-testid="control-panel">
+      <summary>🎁 Wishlist &amp; more</summary>
+      <div class="cp-more">
+        <div>
+          <ul id="wishlist" class="wishlist" aria-label="Wishlist"></ul>
+          <datalist id="gift-ideas"></datalist>
+          <button id="add-gift" class="ghost" data-testid="add-gift">+ add a gift</button>
+        </div>
+        <div>
+          <p class="cp-label">The Grinch's note</p>
+          <p id="note-preview" class="note-preview"></p>
+          <p class="cp-label">Settings used by the current run</p>
+          <span id="settings-chips" class="settings-chips" aria-label="Settings used by the current run"></span>
+          <div class="cp-actions">
+            <button id="surprise" class="ghost" data-testid="surprise-me">🎲 Surprise me</button>
+            <button id="defaults" class="ghost" data-testid="defaults">↺ Defaults</button>
+          </div>
+        </div>
+      </div>
+    </details>
+  </footer>
+
   <script src="/static/app.js"></script>
 </body>
 </html>

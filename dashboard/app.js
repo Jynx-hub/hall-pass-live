@@ -14,7 +14,8 @@
     $("phone-ntf").innerHTML = PHONE_IDLE; $("buzz").querySelector(".buzz-label").textContent = "📵 Quiet";
     narrate("🎙️", "Narrator: every elf gets a hall pass: a tiny, temporary key ring. Watch what happens when the Grinch steals one.");
     setRail(0);
-    $("feed").innerHTML = ""; $("receipts").innerHTML = ""; $("cards").innerHTML = "";
+    $("feed").innerHTML = ""; $("receipts").innerHTML = ""; $("cards").innerHTML = RULE_IDLE;
+    setWorst(null); showTab("feed");
     $("tree").innerHTML = '<p class="empty">No presents wrapped yet. Elves hold nothing until a job starts.</p>';
     $("approvals").innerHTML = '<p class="empty">Nothing waiting for Santa\'s seal. Gifts over $50 buzz his phone.</p>';
     $("grinch").innerHTML = '<p class="empty">The Grinch is lurking. He hasn\'t struck yet.</p>';
@@ -27,6 +28,21 @@
     li.className = cls; li.innerHTML = html;
     $("feed").appendChild(li);
     $("feed").scrollTop = $("feed").scrollHeight;
+    markNew("feed");
+  }
+
+  // ---------- right-card tabs: Elf Radio / Logbook / Grinch's View (inline, no overlays) ----------
+  function showTab(name) {
+    document.querySelectorAll(".tabs .tab").forEach((b) => {
+      const on = b.dataset.tab === name;
+      b.classList.toggle("on", on); b.setAttribute("aria-selected", String(on));
+      if (on) b.classList.remove("new");
+    });
+    document.querySelectorAll(".tab-panel").forEach((p) => p.classList.toggle("on", p.dataset.panel === name));
+  }
+  function markNew(name) {
+    const b = document.querySelector(`.tabs .tab[data-tab="${name}"]`);
+    if (b && !b.classList.contains("on")) b.classList.add("new");
   }
 
   // ---------- pass tree (SVG) ----------
@@ -37,6 +53,7 @@
   const naughty = new Set(); // passes the Grinch alarm revoked (the rest were just grounded by Santa)
   const waiting = new Map(); // holder -> req_id while Santa's phone is buzzing for that elf
   let grinchHit = null; // last "grinch" event (revoked / rotated lists) for the Grinch's view
+  const RULE_IDLE = '<p class="empty">📜 Santa\'s rulebook: notes appear here as the story runs.</p>';
   const PHONE_IDLE = '<div class="lock">🎅<br>Santa\'s phone<br><small>Gifts over the limit buzz here.</small></div>';
 
   // ---------- story beats: act rail + narrator ----------
@@ -167,11 +184,9 @@
       if (d) {
         const badge = svg("g", { class: `decoy-badge ${d}`, transform: `translate(${NODE_W - 4},${NODE_H - 14})` });
         badge.append(svg("circle", { cx: -10, cy: -1, r: 12 }), svg("text", { x: -10, y: 4 }, d === "tripped" ? "🚨" : "🎣"));
-        badge.append(svg("title", {}, d === "planted" ? "A unique fake card hidden in this pass. Hall Pass never uses it: any use means a leak from here."
-          : d === "stolen" ? "The hijacked elf grabbed this decoy. The Grinch thinks it's Santa's card." : "The Grinch used the decoy. The store blocked it and named this pass as the leak."));
+        badge.setAttribute("aria-label", d === "planted" ? "decoy card planted in this pass" : d === "stolen" ? "decoy card stolen" : "decoy card tripped");
         g.append(badge);
       }
-      g.append(svg("title", {}, `${p.holder} (${p.pass_id}), ${p.status}. Keys: ${keyLine(p)}. ${wc.text}.`));
       g.setAttribute("data-testid", `pass-${p.pass_id}`);
       g.setAttribute("aria-label", `${p.holder} pass, ${p.status}, ${wc.text}`);
       if (p.status === "revoked") {
@@ -190,6 +205,17 @@
       nodes.append(g);
     });
     $("tree").replaceChildren(root);
+    setWorst(passes);
+  }
+
+  // Toolbar meter: the single worst pass if one elf were hijacked right now.
+  function setWorst(list) {
+    const el = $("worst-meter");
+    let top = null;
+    (list || []).forEach((p) => { const w = worstCase(p); if (w.cents > 0 && (!top || w.cents > top.cents)) top = { ...w, holder: p.holder }; });
+    el.textContent = top ? `⚠ Worst case: ${top.cents === Infinity ? "unlimited $" : dollars(top.cents)} (${top.holder})`
+      : "⚠ Worst case: $0";
+    el.className = `worst-meter ${top ? "" : "zero"}`;
   }
 
   // ---------- phone buzz ----------
@@ -211,17 +237,9 @@
     buzzTimer = setTimeout(() => { el.className = "buzz phone-mock"; el.querySelector(".buzz-label").textContent = "📵 Quiet"; }, 4000);
   }
 
+  // Santa's rulebook: the latest note sits inline beside the phone (no toasts, no timers).
   function showCard(ev) {
-    const el = document.createElement("div");
-    el.className = "card";
-    el.innerHTML = `<div class="why">📜 From Santa's rulebook</div><div class="title">${esc(ev.title)}</div><p class="body">${esc(ev.body)}</p>`;
-    $("cards").appendChild(el);
-    while ($("cards").children.length > 3) $("cards").firstChild.remove();
-    let left = 9000, started = Date.now(), timer;
-    const go = () => { started = Date.now(); timer = setTimeout(() => { el.classList.add("out"); setTimeout(() => el.remove(), 450); }, left); };
-    el.addEventListener("mouseenter", () => { clearTimeout(timer); left -= Date.now() - started; el.classList.add("paused"); });
-    el.addEventListener("mouseleave", () => { el.classList.remove("paused"); go(); });
-    go();
+    $("cards").innerHTML = `<div class="rule"><div class="why">📜 From Santa's rulebook</div><div class="title">${esc(ev.title)}</div><p class="body">${esc(ev.body)}</p></div>`;
   }
 
   const EMOJI = {
@@ -293,7 +311,7 @@
         break;
       case "config": showSettings(ev); break;
       case "grinch_view":
-        $("grinch-panel").classList.add("struck");
+        $("grinch-panel").classList.add("struck"); showTab("grinch");
         $("grinch").innerHTML = `${canCant(ev)}<dl>
           <dt>Hijacked</dt><dd>${esc(ev.holder)}</dd>
           <dt>Got</dt><dd>${esc((ev.got || []).join("; "))}</dd>
@@ -307,7 +325,7 @@
         narrate("📜", "Replaying Santa's logbook: every action, in order, with zero secret values.");
         const li = document.createElement("li");
         li.textContent = ev.line; li.className = "flash";
-        $("receipts").appendChild(li);
+        $("receipts").appendChild(li); markNew("receipts");
         $("receipts").scrollTop = $("receipts").scrollHeight;
         break;
       }
@@ -377,7 +395,7 @@
       <input class="g-for" value="${esc(g.for)}" placeholder="for" aria-label="Who it's for">
       <span class="dollar">$</span><input class="g-price" type="number" min="1" step="1" value="${Math.round(g.amount_cents / 100)}" aria-label="Price in dollars">
       <span class="needs"></span>
-      <button class="ghost rm" aria-label="Remove gift" title="Remove">✕</button>`;
+      <button class="ghost rm" aria-label="Remove gift">✕</button>`;
     return li;
   }
   function fillPanel(c) {
@@ -430,7 +448,7 @@
       fillPanel(presets.defaults);
     } catch (e) { /* panel stays hidden-ish; run still works with defaults */ }
   }
-  document.addEventListener("input", (e) => { if (e.target.closest("#control")) refreshPanel(); });
+  document.addEventListener("input", (e) => { if (e.target.closest("#toolbar")) refreshPanel(); });
 
   async function poll() {
     try {
@@ -443,8 +461,9 @@
   }
 
   document.addEventListener("click", async (e) => {
-    const t = e.target.closest("[data-pass], [data-req], #run, #replay, #use-decoy, #surprise, #defaults, #add-gift, .rm");
+    const t = e.target.closest("[data-pass], [data-req], #run, #replay, #use-decoy, #surprise, #defaults, #add-gift, .rm, .tab");
     if (!t) return;
+    if (t.dataset.tab) { showTab(t.dataset.tab); return; }
     if (t.id === "run") {
       t.disabled = true; t.textContent = "🛷 Sleigh in the air…";
       const r = await fetch("/api/story/start", { method: "POST", headers: { "Content-Type": "application/json" },
@@ -457,7 +476,7 @@
       if (!r || !r.ok) { t.disabled = false; t.textContent = "💳 Try the stolen card again"; }
     } else if (t.id === "surprise") {
       fillPanel(await (await fetch(`/api/demo/surprise?seed=${Math.floor(Math.random() * 1e9)}`)).json());
-      cp().classList.remove("shuffle"); void cp().offsetWidth; cp().classList.add("shuffle");
+      const tb = $("toolbar"); tb.classList.remove("shuffle"); void tb.offsetWidth; tb.classList.add("shuffle");
     } else if (t.id === "defaults") {
       if (presets) fillPanel(presets.defaults);
     } else if (t.id === "add-gift") {
@@ -465,7 +484,7 @@
     } else if (t.classList.contains("rm")) {
       t.closest(".gift-row").remove(); refreshPanel();
     } else if (t.id === "replay") {
-      $("receipts").innerHTML = "";
+      $("receipts").innerHTML = ""; showTab("receipts");
       await fetch("/api/replay", { method: "POST" });
     } else if (t.dataset.req) {
       await fetch(`/api/approvals/${t.dataset.req}/${t.dataset.d}`, { method: "POST" });

@@ -159,17 +159,17 @@ _PAGE_CSS = """
 .lights{height:8px;background:radial-gradient(circle,#ff4d4d 0 2px,transparent 3px) 0 2px/48px 8px repeat-x,
 radial-gradient(circle,#ffd166 0 2px,transparent 3px) 16px 2px/48px 8px repeat-x,
 radial-gradient(circle,#5fd38d 0 2px,transparent 3px) 32px 2px/48px 8px repeat-x;background-color:var(--night)}
-header{background:var(--night);color:#fff;padding:12px 28px 14px;display:flex;justify-content:space-between;
-align-items:flex-end;gap:16px;flex-wrap:wrap}
-h1{font:800 28px/1.1 Fraunces,Georgia,serif;margin:0;letter-spacing:-.5px}
+header{background:var(--night);color:#fff;padding:12px max(24px,calc((100% - 1040px)/2 + 24px)) 14px;display:flex;
+justify-content:space-between;align-items:flex-end;gap:16px;flex-wrap:wrap}
+h1{font:800 24px/1.1 Fraunces,Georgia,serif;margin:0;letter-spacing:-.5px}
 h1 small{display:block;font:600 12px Inter,sans-serif;color:var(--gold);letter-spacing:1.5px;text-transform:uppercase;margin-bottom:4px}
 nav a{color:#fff;text-decoration:none;font-weight:600;font-size:14px;padding:5px 12px;border-radius:999px;border:1px solid #ffffff33;margin-left:6px}
 nav a.on{background:var(--gold);color:var(--night);border-color:var(--gold)}
-main{padding:16px 28px 24px;max-width:1200px}
-.caption{font-size:15px;font-weight:600;border-left:5px solid var(--gold);background:var(--paper);padding:8px 14px;
-border-radius:8px;margin:0 0 14px}
-.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:12px}
-.gift{background:var(--paper);border:1px solid var(--line);border-radius:12px;padding:12px 14px;position:relative}
+main{padding:24px;max-width:1040px;margin:0 auto}
+.caption{font-size:15px;font-weight:600;border-left:4px solid var(--amber);background:var(--paper);padding:8px 14px;
+border-radius:8px;margin:0 0 16px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:16px}
+.gift{background:var(--paper);border:1px solid var(--line);border-radius:10px;padding:16px}
 .gift .em{font-size:28px}.gift h2{font:700 17px Fraunces,Georgia,serif;margin:4px 0}
 .gift .price{font:800 22px Inter,sans-serif}
 .tag{display:inline-block;font:800 11px Inter,sans-serif;letter-spacing:.8px;text-transform:uppercase;padding:3px 8px;border-radius:999px}
@@ -180,7 +180,7 @@ th,td{padding:8px 14px;text-align:left;border-bottom:1px solid var(--line);font-
 th{font:800 12px Inter,sans-serif;letter-spacing:1px;text-transform:uppercase;color:var(--muted);background:#faf6ee}
 td.mono{font-family:"JetBrains Mono",ui-monospace,Menlo,monospace;font-size:13px}td.amt{font-weight:800}
 tr:last-child td{border-bottom:0}.empty td{color:var(--muted);text-align:center;padding:20px}
-.lockbox{background:var(--paper);border:2px solid var(--red);border-radius:12px;padding:16px 20px;max-width:620px}
+.lockbox{background:var(--paper);border:2px solid var(--red);border-radius:10px;padding:16px;max-width:620px;margin:0 auto}
 .lockbox .big{font:800 28px Fraunces,Georgia,serif;color:var(--red)}
 .foot{color:var(--muted);font-size:12px;margin-top:14px}
 """
