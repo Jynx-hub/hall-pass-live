@@ -13,7 +13,7 @@
     sayQ.length = 0; clearTimeout(sayT); sayT = null; lastQueued = ""; rotated = false; replayed = false;
     $("buzz").innerHTML = PHONE_IDLE; narrate("Waiting for Christmas Eve to begin…"); setProgress(0);
     $("feed").innerHTML = ""; $("receipts").innerHTML = ""; $("cards").innerHTML = RULE_IDLE; showTab("feed-pane");
-    $("tree").innerHTML = '<p class="empty">No presents wrapped yet. Elves hold nothing until a job starts.</p>';
+    $("tree").innerHTML = '<p class="empty">No presents wrapped yet. Elves hold nothing until a job starts.</p>'; $("ornaments").replaceChildren();
     $("approvals").innerHTML = '<p class="empty">Nothing waiting for Santa\'s seal. Gifts over $50 buzz his phone.</p>';
     $("grinch").innerHTML = '<p class="empty">The Grinch is lurking. He hasn\'t struck yet.</p>';
     document.body.classList.remove("saved", "grinch-time");
@@ -189,8 +189,8 @@
       seen.set(p.pass_id, p.status);
       const g = svg("g", { class: cls, transform: `translate(${at.x},${at.y})` });
       const isRoot = !pos[p.parent_id];
-      g.append(svg("rect", { class: "box", width: NODE_W, height: NODE_H, rx: 12 }));
-      g.append(svg("rect", { class: "bar", width: 8, height: NODE_H, rx: 4 }));
+      g.append(svg("rect", { class: "box", width: NODE_W, height: NODE_H, rx: 2 }));
+      g.append(svg("rect", { class: "bar", width: 8, height: NODE_H, rx: 1 }));
       // ribbon: a pass is a wrapped present
       const bad = p.status === "revoked" && naughty.has(p.pass_id);
       const icon = p.status === "revoked" ? (bad ? "🪨" : "🔒") : p.status === "expired" ? "✅" : isRoot ? "🛷" : "🎁";
@@ -221,12 +221,26 @@
         const b = svg("g", { class: "revoke-btn", "data-pass": p.pass_id, role: "button", tabindex: 0,
           "aria-label": `Revoke ${p.holder}'s pass and every pass under it`, "data-testid": `revoke-${p.pass_id}`,
           transform: `translate(${NODE_W - 72},10)` });
-        b.append(svg("rect", { width: 62, height: 22, rx: 6 }), svg("text", { x: 31, y: 15 }, "Revoke"));
+        b.append(svg("rect", { width: 62, height: 22, rx: 1 }), svg("text", { x: 31, y: 15 }, "Revoke"));
         g.append(b);
       }
       nodes.append(g);
     });
     $("tree").replaceChildren(root);
+    renderOrnaments();
+  }
+
+  // decorative tree: one ornament per pass, coloured by status
+  const ORN_AT = [[100, 80], [70, 130], [132, 128], [55, 178], [100, 172], [146, 178], [80, 110], [122, 155]];
+  function renderOrnaments() {
+    const g = $("ornaments"); if (!g) return;
+    g.replaceChildren(...passes.slice(0, ORN_AT.length).map((p, i) => {
+      const [x, y] = ORN_AT[i];
+      const o = svg("g", { class: `orn-p ${p.status}`, transform: `translate(${x},${y})` });
+      o.append(svg("rect", { x: -3, y: -13, width: 6, height: 4, class: "cap" }), svg("circle", { r: 10 }),
+        svg("text", { y: 4 }, String(i + 1)), svg("title", {}, `${p.holder} · ${p.status}`));
+      return o;
+    }));
   }
 
   // ---------- phone buzz ----------
@@ -271,7 +285,7 @@
       case "act": {
         const a = $("act");
         a.className = `act a${ev.act}`;
-        a.innerHTML = `<div class="act-num">Act ${esc(ev.act)}</div><div class="act-title">${esc(ev.title)}</div><div class="act-sub">${esc(ev.subtitle)}</div>`;
+        a.innerHTML = `<div class="act-num">Act ${esc(ev.act)} of 4 · Christmas Eve 23:42</div><div class="act-title">${esc(ev.title)}</div><div class="act-sub">${esc(ev.subtitle)}</div>`;
         void a.offsetWidth; a.classList.add("flash");
         setProgress(Number(ev.act)); say((ACT_CAPTION[ev.act] || (() => ev.subtitle || ev.title))(), "actnar");
         feed(esc(ev.title), "actline");
@@ -352,7 +366,7 @@
         say(ev.ok ? "🎄 Christmas saved: every check passed and no secret leaked." : "The story finished with a failed check; see Elf Radio for details.", ev.ok ? "good" : "alarm");
         document.body.classList.remove("grinch-time");
         if (ev.ok) { document.body.classList.add("saved"); setTimeout(() => document.body.classList.remove("saved"), 6000); }
-        $("run").disabled = false; $("run").textContent = "🛷 Run Christmas Eve again";
+        $("run").disabled = false; $("run").textContent = "▶ Run Christmas Eve again";
         break;
       case "step_wait": break;  // paused state comes from the playback snapshot on each poll
       default: // an event type this dashboard doesn't know yet: show it rather than drop it
@@ -503,7 +517,7 @@
       t.disabled = true; t.textContent = "🛷 Sleigh in the air…";
       const r = await fetch("/api/story/start", { method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ...readPanel(), speed }) });
-      if (!r.ok) { t.disabled = false; t.textContent = "🛷 Start Christmas Eve"; }
+      if (!r.ok) { t.disabled = false; t.textContent = "▶ Run Christmas Eve"; }
       else { cp().open = false; }
     } else if (t.id === "use-decoy") {
       t.disabled = true; t.textContent = "💳 Swiping…";
