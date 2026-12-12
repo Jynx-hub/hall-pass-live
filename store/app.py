@@ -5,6 +5,8 @@
   POST /purchase            Authorization: Bearer <session>, X-Card-Key: <card>
                             {order_id, item, amount_cents, approval_token?}
                             401 bad session/card · 402 over $50 without valid approval
+                            409 order id already used (an approval token can't be replayed)
+  GET  /orders              tiny HTML page of orders (no keys shown)
   GET  /track/{order_id}    X-Tracking-Key: <tracking>
   POST /admin/register-key  X-Hallpass-Admin: hmac  {name, sha256}   (Hall Pass registers key hashes;
                                                                      rotation re-registers -> old key 401s)
@@ -16,15 +18,59 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import html
+import json
+import os
 import secrets
+import subprocess
+import sys
+from typing import Callable
 
 from fastapi import FastAPI, Header, HTTPException
+from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
+
+import pyotp
 
 from hallpass import approvals_token, config, totp
 
-# TODO(feat/store-otp-approval): real mode: load the store login from the same 1Password item Hall Pass uses.
 APPROVAL_LIMIT_CENTS = 5000
+
+
+def _op_field(item: str, field_args: list[str], run: Callable | None = None) -> str:
+    """Read one field of a 1Password item via the op CLI. Values come back on stdout only."""
+    run = run or subprocess.run
+    proc = run(["op", "item", "get", item, *field_args, "--format", "json"], capture_output=True, text=True)
+    if proc.returncode != 0:
+        raise RuntimeError(f"op item get failed (exit {proc.returncode})")  # never echo output
+    data = json.loads(proc.stdout)
+    if isinstance(data, list):
+        data = data[0]
+    return str(data.get("value") or "")
+
+
+def load_store_login(item: str | None = None, run: Callable | None = None) -> tuple[str, str, str]:
+    """Return (password, totp_seed, source) for the store's own login.
+
+    Real mode reads the same 1Password item Hall Pass uses (HALLPASS_STORE_ITEM), so the
+    code from `op item get <item> --otp` is what the store accepts. If that fails we fall back
+    to the built-in fake demo login (the item is meant to hold those same fake values).
+    """
+    item = item if item is not None else os.environ.get("HALLPASS_STORE_ITEM", "")
+    if not config.is_real() or not item:
+        return config.FAKE_STORE_PASSWORD, config.FAKE_TOTP_SEED, "built-in demo login"
+    try:
+        password = _op_field(item, ["--fields", "label=password", "--reveal"], run)
+        otp_value = _op_field(item, ["--fields", "type=otp", "--reveal"], run)
+        seed = pyotp.parse_uri(otp_value).secret if otp_value.startswith("otpauth://") else otp_value
+        seed = seed.replace(" ", "").upper()
+        if not password or not seed:
+            raise RuntimeError("store item is missing a password or one-time password field")
+        return password, seed, "1Password item"
+    except Exception as e:  # noqa: BLE001  (message never contains values)
+        print(f"[store] could not load login from 1Password ({e}); using built-in demo login",
+              file=sys.stderr)
+        return config.FAKE_STORE_PASSWORD, config.FAKE_TOTP_SEED, "built-in demo login (fallback)"
 
 CATALOG = [
     {"item": "Cozy wool socks", "amount_cents": 2000},
@@ -61,9 +107,15 @@ def _sha(v: str) -> str:
     return hashlib.sha256(v.encode()).hexdigest()
 
 
-def create_app(password: str = config.FAKE_STORE_PASSWORD, totp_seed: str = config.FAKE_TOTP_SEED,
+def create_app(password: str | None = None, totp_seed: str | None = None,
                approval_secret: bytes | None = None) -> FastAPI:
-    """approval_secret=None means read HALLPASS_APPROVAL_SECRET / process secret at request time."""
+    """approval_secret=None means read HALLPASS_APPROVAL_SECRET / process secret at request time.
+    password/totp_seed=None means load_store_login() (1Password item in real mode, fake login in mock)."""
+    if password is None or totp_seed is None:
+        loaded_pw, loaded_seed, source = load_store_login()
+        password = loaded_pw if password is None else password
+        totp_seed = loaded_seed if totp_seed is None else totp_seed
+        print(f"[store] login source: {source}", file=sys.stderr)
     app = FastAPI(title="North Pole Gift Shop")
     pw_hash = _sha(password)
     sessions: set[str] = set()
@@ -103,6 +155,8 @@ def create_app(password: str = config.FAKE_STORE_PASSWORD, totp_seed: str = conf
         if not authorization or authorization.removeprefix("Bearer ") not in sessions:
             raise HTTPException(401, "not logged in")
         check_key("CARD", x_card_key)
+        if body.order_id in orders:
+            raise HTTPException(409, "order id already used")
         if body.amount_cents > APPROVAL_LIMIT_CENTS:
             ok, reason = approvals_token.verify(body.approval_token, body.order_id, body.amount_cents,
                                                 secret=secret())
@@ -111,6 +165,18 @@ def create_app(password: str = config.FAKE_STORE_PASSWORD, totp_seed: str = conf
         orders[body.order_id] = {"order_id": body.order_id, "item": body.item,
                                  "amount_cents": body.amount_cents, "status": "packed"}
         return {"ok": True, **orders[body.order_id]}
+
+    @app.get("/orders", response_class=HTMLResponse)
+    def orders_page():
+        rows = "".join(
+            f"<tr><td>{html.escape(o['order_id'])}</td><td>{html.escape(o['item'])}</td>"
+            f"<td>${o['amount_cents']/100:.2f}</td><td>{html.escape(o['status'])}</td></tr>"
+            for o in orders.values()) or '<tr><td colspan="4">No orders yet. The elves are shopping…</td></tr>'
+        return ("<!doctype html><meta charset=utf-8><meta http-equiv=refresh content=2>"
+                "<title>North Pole Gift Shop</title><style>body{font:18px system-ui;background:#0b3d2e;color:#fff;"
+                "padding:2rem}table{border-collapse:collapse;width:100%}td,th{padding:.6rem;border-bottom:1px solid "
+                "#ffffff33;text-align:left}h1{color:#ffd166}</style><h1>🎁 North Pole Gift Shop: orders</h1>"
+                f"<table><tr><th>Order</th><th>Gift</th><th>Price</th><th>Status</th></tr>{rows}</table>")
 
     @app.get("/track/{order_id}")
     def track(order_id: str, x_tracking_key: str | None = Header(None)):
