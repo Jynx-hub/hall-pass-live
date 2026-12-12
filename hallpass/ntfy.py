@@ -1,7 +1,10 @@
 """Phone approvals. Owned by feat/ntfy-approvals.
 
 Flow: Hall Pass posts to NTFY_TOPIC with two action buttons. Each button POSTs
-"approve:<req_id>" / "deny:<req_id>" to NTFY_REPLY_TOPIC, which Hall Pass polls.
+"approve:<req_id>" / "deny:<req_id>" to NTFY_REPLY_TOPIC. Hall Pass listens on the reply
+topic's /json stream (a long-lived HTTP response, one JSON message per line), so a tap lands
+in well under a second. If the stream drops, it falls back to polling until the timeout.
+Replies only count if they name the exact pending req_id; use long random topic names.
 The dashboard's Approve/Deny buttons resolve the same ApprovalBook as a fallback.
 MockApprover (mock mode) auto-approves after a short simulated buzz.
 
@@ -81,8 +84,11 @@ class MockApprover:
 
 
 class NtfyApprover:
+    ICON = os.environ.get("NTFY_ICON", "")  # optional public PNG/JPG url shown on the notification
+
     def __init__(self, server: str | None = None, topic: str | None = None, reply_topic: str | None = None,
-                 http_post: Callable | None = None, http_get: Callable | None = None) -> None:
+                 http_post: Callable | None = None, http_get: Callable | None = None,
+                 http_stream: Callable | None = None) -> None:
         import httpx
 
         self.server = (server or config.ntfy_server()).rstrip("/")
@@ -90,7 +96,21 @@ class NtfyApprover:
         self.reply_topic = reply_topic or os.environ["NTFY_REPLY_TOPIC"]
         self._post = http_post or httpx.post
         self._get = http_get or httpx.get
+        self._stream = http_stream or self._httpx_stream_lines
         self._since: dict[str, int] = {}
+
+    @staticmethod
+    def _httpx_stream_lines(url: str, params: dict, stop: threading.Event):
+        """Yield lines from ntfy's /json stream until stop is set or the server closes it."""
+        import httpx
+
+        # read timeout > ntfy keepalive (45s) so an idle stream isn't cut off
+        with httpx.stream("GET", url, params=params, timeout=httpx.Timeout(10, read=60)) as r:
+            r.raise_for_status()
+            for line in r.iter_lines():
+                if stop.is_set():
+                    return
+                yield line
 
     def actions_header(self, req_id: str) -> str:
         url = f"{self.server}/{self.reply_topic}"
@@ -99,9 +119,11 @@ class NtfyApprover:
 
     def request(self, req_id: str, title: str, message: str) -> None:
         self._since[req_id] = int(time.time()) - 1
-        self._post(f"{self.server}/{self.topic}", content=message.encode(),
-                   headers={"Title": title, "Priority": "high", "Tags": "santa,lock",
-                            "Actions": self.actions_header(req_id)}, timeout=10)
+        headers = {"Title": title, "Priority": "urgent", "Tags": "santa,gift,lock",
+                   "Actions": self.actions_header(req_id)}
+        if self.ICON:
+            headers["Icon"] = self.ICON
+        self._post(f"{self.server}/{self.topic}", content=message.encode(), headers=headers, timeout=10)
 
     @staticmethod
     def parse_reply(body: str, req_id: str) -> str | None:
@@ -111,35 +133,59 @@ class NtfyApprover:
                 return decision
         return None
 
+    @classmethod
+    def _decision_in(cls, line: str, req_id: str) -> str | None:
+        try:
+            msg = json.loads(line)
+        except (ValueError, TypeError):
+            return None
+        if not isinstance(msg, dict) or msg.get("event") != "message":
+            return None
+        return cls.parse_reply(msg.get("message", ""), req_id)
+
     def _poll_once(self, req_id: str) -> str | None:
         r = self._get(f"{self.server}/{self.reply_topic}/json",
                       params={"poll": "1", "since": str(self._since.get(req_id, 0))}, timeout=10)
         for line in r.text.splitlines():
-            try:
-                msg = json.loads(line)
-            except ValueError:
-                continue
-            if msg.get("event") == "message":
-                d = self.parse_reply(msg.get("message", ""), req_id)
-                if d:
-                    return d
+            d = self._decision_in(line, req_id)
+            if d:
+                return d
         return None
 
-    def wait(self, req_id: str, book: ApprovalBook, timeout: float) -> dict | None:
-        # TODO(feat/ntfy-approvals): switch to the /json stream endpoint for instant replies.
-        deadline = time.time() + timeout
-        while time.time() < deadline:
-            got = book.wait(req_id, 2.0)  # dashboard fallback
-            if got:
-                return got
+    def _listen(self, req_id: str, book: ApprovalBook, stop: threading.Event) -> None:
+        """Stream the reply topic; resolve the book on the first matching tap."""
+        url = f"{self.server}/{self.reply_topic}/json"
+        while not stop.is_set():
+            try:
+                for line in self._stream(url, {"since": str(self._since.get(req_id, 0))}, stop):
+                    d = self._decision_in(line, req_id)
+                    if d:
+                        book.resolve(req_id, d, via="phone")
+                        return
+                    if stop.is_set():
+                        return
+            except Exception:
+                pass
+            # stream closed or failed: one poll to catch anything missed, then reconnect
             try:
                 d = self._poll_once(req_id)
             except Exception:
                 d = None
             if d:
                 book.resolve(req_id, d, via="phone")
-                return book.get(req_id)
-        return None
+                return
+            stop.wait(1.0)
+
+    def wait(self, req_id: str, book: ApprovalBook, timeout: float) -> dict | None:
+        """Wait for the phone (stream) or the dashboard, whichever comes first."""
+        stop = threading.Event()
+        t = threading.Thread(target=self._listen, args=(req_id, book, stop), daemon=True,
+                             name=f"ntfy-{req_id}")
+        t.start()
+        try:
+            return book.wait(req_id, timeout)
+        finally:
+            stop.set()
 
 
 def get_approver() -> Approver:
