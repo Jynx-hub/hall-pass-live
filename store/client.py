@@ -43,6 +43,16 @@ class StoreClient:
                            json={"name": name, "sha256": hashlib.sha256(value.encode()).hexdigest()})
         r.raise_for_status()
 
+    def configure(self, approval_limit_cents: int | None = None, catalog: list[dict] | None = None) -> dict:
+        r = self.http.post("/admin/config", headers=self._admin(),
+                           json={"approval_limit_cents": approval_limit_cents, "catalog": catalog})
+        r.raise_for_status()
+        return r.json()
+
+    def register_decoy(self, value: str, label: str) -> None:
+        self.http.post("/admin/register-decoy", headers=self._admin(),
+                       json={"sha256": hashlib.sha256(value.encode()).hexdigest(), "label": label}).raise_for_status()
+
     def plant_note(self, order_id: str, note: str) -> None:
         self.http.post("/admin/carrier-note", headers=self._admin(),
                        json={"order_id": order_id, "note": note}).raise_for_status()

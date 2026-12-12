@@ -204,3 +204,58 @@ body.saved .act { animation: saved 1.2s ease-in-out 3; }
 .pnode .stamp.grounded rect { stroke: #6b5f55; }
 .pnode .stamp.grounded text { fill: #6b5f55; }
 .edge.grounded { stroke: #8a7f74; }
+
+/* ---------- Santa's Control Panel ---------- */
+.control { margin: 16px 32px 0; background: var(--paper); border: 1px solid var(--line); border-radius: 12px; position: relative; z-index: 2; }
+.control > summary { cursor: pointer; padding: 12px 18px; font: 700 18px Georgia, serif; list-style: none; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.control > summary::-webkit-details-marker { display: none; }
+.control > summary::before { content: "▸"; color: var(--red); transition: transform .2s; }
+.control[open] > summary::before { transform: rotate(90deg); }
+.sum-hint { font: 400 13px -apple-system, sans-serif; color: var(--muted); }
+.settings-chips { margin-left: auto; display: flex; gap: 6px; flex-wrap: wrap; }
+.chip-s { font: 600 12px -apple-system, sans-serif; padding: 3px 9px; border-radius: 999px; background: #eef4f0; color: var(--green); }
+.cp-grid { display: grid; grid-template-columns: 1.4fr 1fr 1fr; gap: 22px; padding: 4px 18px 18px; }
+.cp-col h3 { margin: 4px 0 8px; font: 700 15px Georgia, serif; }
+.wishlist { list-style: none; margin: 0 0 8px; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.gift-row { display: grid; grid-template-columns: 1.6fr 1fr 12px 70px 1.1fr 28px; gap: 6px; align-items: center; }
+.gift-row input, .control select { font: inherit; font-size: 14px; padding: 5px 8px; border: 1px solid var(--line); border-radius: 7px; background: #fff; width: 100%; }
+.gift-row .dollar { color: var(--muted); text-align: right; }
+.needs { font-size: 12px; font-weight: 600; white-space: nowrap; }
+.needs.over { color: var(--gold); } .needs.ok { color: var(--green); }
+.gift-row .rm { padding: 2px 6px; float: none; }
+.slider { display: block; font-size: 14px; margin-bottom: 10px; }
+.slider input { width: 100%; accent-color: var(--red); }
+.row { display: flex; align-items: center; gap: 8px; font-size: 14px; margin: 8px 0; }
+.row select { width: auto; }
+.note-preview { font-size: 13px; color: var(--muted); font-style: italic; margin: 6px 0; min-height: 3em; }
+.cp-actions { display: flex; gap: 8px; margin-top: 6px; }
+.cp-actions .ghost { float: none; font-size: 14px; padding: 6px 12px; }
+.control.shuffle .cp-grid { animation: shuffle .5s ease-out; }
+@keyframes shuffle { 0% { opacity: .3; transform: translateY(6px); } 100% { opacity: 1; transform: none; } }
+
+/* ---------- worst case + decoy on tree nodes ---------- */
+.pnode .sep { stroke: var(--line); }
+.pnode .worst { font: 600 12.5px -apple-system, sans-serif; fill: var(--gold); }
+.pnode .worst.zero { fill: var(--green); }
+.decoy-badge { cursor: help; }
+.decoy-badge circle { fill: #e8f0fa; stroke: #3b6ea5; stroke-width: 1.5; }
+.decoy-badge text { font-size: 13px; text-anchor: middle; }
+.decoy-badge.stolen circle { fill: #fdf3dc; stroke: var(--gold); stroke-width: 2.5; }
+.decoy-badge.tripped circle { fill: #fde2e2; stroke: var(--red); stroke-width: 3; animation: blink 1s 4; }
+
+/* ---------- Grinch's Lair: blast radius + decoy ---------- */
+.blast { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px; }
+.blast .col { border-radius: 10px; padding: 10px 12px; font-size: 13px; line-height: 1.35; }
+.blast .bad { background: #3a1416; color: #f3c9cb; }
+.blast .good { background: #16321f; color: #c9f0d3; }
+.blast .lbl { font-size: 11px; text-transform: uppercase; letter-spacing: 1px; opacity: .8; }
+.blast .amt { font: 700 30px Georgia, serif; margin: 2px 0; }
+.decoy-btn { margin-top: 12px; width: 100%; background: var(--gold); color: #1f2a24; border: 0; font-weight: 700; padding: 12px; font-size: 15px; box-shadow: 0 3px 0 #7e5c1b; animation: nudge 1.6s ease-in-out infinite; }
+.decoy-btn:disabled { animation: none; opacity: .7; }
+@keyframes nudge { 50% { transform: translateY(-2px); } }
+.decoy-hint { font-size: 12px; opacity: .75; margin: 6px 0 0; }
+.caught { margin-top: 12px; padding: 12px 14px; border-radius: 10px; background: #fff3d6; color: #1f2a24; border: 2px solid var(--gold); animation: pop .4s ease-out; font-size: 14px; }
+.caught .big { font: 800 24px Georgia, serif; color: var(--red); letter-spacing: 1px; }
+
+@media (max-width: 1100px) { .cp-grid { grid-template-columns: 1fr; } }
+@media (prefers-reduced-motion: reduce) { .decoy-btn, .decoy-badge.tripped text, .control.shuffle .cp-grid { animation: none !important; } }

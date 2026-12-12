@@ -16,7 +16,7 @@
     </div>
     <div class="controls">
       <span id="mode" class="badge">mode: …</span>
-      <button id="run" class="primary">🛷 Start Christmas Eve</button>
+      <button id="run" class="primary" data-testid="start-run" aria-label="Start a run with the control panel settings">🛷 Start Christmas Eve</button>
     </div>
   </header>
 
@@ -25,6 +25,38 @@
     <div class="act-title">The workshop is quiet… for now</div>
     <div class="act-sub">Three acts, one Grinch, zero leaked keys. Press “Start Christmas Eve”.</div>
   </section>
+
+  <details id="control" class="control" open data-testid="control-panel">
+    <summary>🎛️ Santa's Control Panel <span class="sum-hint">change the numbers so every run is different</span>
+      <span id="settings-chips" class="settings-chips" aria-label="Settings used by the current run"></span></summary>
+    <div class="cp-grid">
+      <div class="cp-col">
+        <h3>🎁 Wishlist</h3>
+        <ul id="wishlist" class="wishlist" aria-label="Wishlist"></ul>
+        <datalist id="gift-ideas"></datalist>
+        <button id="add-gift" class="ghost" data-testid="add-gift">+ add a gift</button>
+      </div>
+      <div class="cp-col">
+        <h3>🔏 Limits</h3>
+        <label class="slider">Santa's seal needed above <b id="limit-val">$50</b>
+          <input id="limit" type="range" min="10" max="200" step="5" value="50" data-testid="approval-limit" aria-label="Approval limit in dollars"></label>
+        <label class="slider">Chief elf's total budget <b id="budget-val">$200</b>
+          <input id="budget" type="range" min="50" max="1000" step="10" value="200" data-testid="chief-budget" aria-label="Chief elf budget in dollars"></label>
+        <label class="row">Passes melt after
+          <select id="minutes" data-testid="pass-minutes" aria-label="Pass lifetime in minutes"><option>5</option><option selected>10</option><option>15</option><option>30</option></select> min</label>
+      </div>
+      <div class="cp-col">
+        <h3>😈 The Grinch's trick</h3>
+        <select id="note" data-testid="grinch-note" aria-label="Which trick the Grinch plays"></select>
+        <p id="note-preview" class="note-preview"></p>
+        <label class="row"><input id="decoys-on" type="checkbox" checked data-testid="decoys"> 🎣 Hide decoy cards in each elf's stocking</label>
+        <div class="cp-actions">
+          <button id="surprise" class="ghost" data-testid="surprise-me">🎲 Surprise me</button>
+          <button id="defaults" class="ghost" data-testid="defaults">↺ Defaults</button>
+        </div>
+      </div>
+    </div>
+  </details>
 
   <main>
     <div class="col">
@@ -52,7 +84,7 @@
       </section>
 
       <section class="panel">
-        <h2>📜 Santa's Logbook <button id="replay" class="ghost">↺ Replay the night</button></h2>
+        <h2>📜 Santa's Logbook <button id="replay" class="ghost" data-testid="replay" aria-label="Replay every receipt">↺ Replay the night</button></h2>
         <p class="hint">Every request, in order. Names and pass ids only: you can replay everything and leak nothing.</p>
         <ol id="receipts" class="receipts"></ol>
       </section>
