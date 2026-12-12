@@ -9,7 +9,8 @@
   const dollars = (c) => "$" + (c / 100).toFixed(2);
 
   function reset() {
-    seq = 0; passes = []; seen.clear(); naughty.clear(); decoys.clear(); $("buzz").className = "buzz";
+    seq = 0; passes = []; seen.clear(); naughty.clear(); decoys.clear(); waiting.clear(); $("buzz").className = "buzz";
+    $("buzz").innerHTML = PHONE_IDLE; narrate("Waiting for Christmas Eve to begin…"); setProgress(0);
     $("feed").innerHTML = ""; $("receipts").innerHTML = ""; $("cards").innerHTML = "";
     $("tree").innerHTML = '<p class="empty">No presents wrapped yet. Elves hold nothing until a job starts.</p>';
     $("approvals").innerHTML = '<p class="empty">Nothing waiting for Santa\'s seal. Gifts over $50 buzz his phone.</p>';
@@ -18,11 +19,36 @@
     $("grinch-panel").classList.remove("struck");
   }
 
+  // ---------- story beats: narrator caption, act progress, title card ----------
+  const PHONE_IDLE = '<div class="ntf idle">🔕 No requests. Gifts over the cap buzz here.</div>';
+  function narrate(text, cls = "") {
+    const n = $("narrator");
+    $("narration").textContent = text;
+    n.className = `narrator ${cls}`; void n.offsetWidth; n.classList.add("tick");
+  }
+  function setProgress(act) {
+    document.querySelectorAll("#acts li").forEach((li) => {
+      const n = Number(li.dataset.act);
+      li.className = n < act ? "done" : n === act ? "now" : "";
+    });
+  }
+  let tcTimer;
+  function titleCard(ev) {
+    const t = $("titlecard");
+    const m = String(ev.title).match(/^(Act \d+|Epilogue):\s*(.*)$/);
+    t.querySelector(".tc-num").textContent = m ? m[1] : `Act ${ev.act}`;
+    t.querySelector(".tc-title").textContent = m ? m[2] : ev.title;
+    t.querySelector(".tc-sub").textContent = ev.subtitle || "";
+    t.className = `titlecard a${ev.act}`; void t.offsetWidth; t.classList.add("show");
+    clearTimeout(tcTimer); tcTimer = setTimeout(() => t.classList.remove("show"), 2400);
+  }
+
   function feed(html, cls = "") {
     const li = document.createElement("li");
     li.className = cls; li.innerHTML = html;
     $("feed").appendChild(li);
     $("feed").scrollTop = $("feed").scrollHeight;
+    if (cls !== "actline") narrate([...li.childNodes].map((n) => n.textContent).join(" ").replace(/\s+/g, " ").trim(), cls);
   }
 
   // ---------- pass tree (SVG) ----------
@@ -31,6 +57,7 @@
   const seen = new Map(); // pass_id -> last status, to animate new nodes and status changes
   const decoys = new Map(); // pass_id -> planted | stolen | tripped
   const naughty = new Set(); // passes the Grinch alarm revoked (the rest were just grounded by Santa)
+  const waiting = new Set(); // holders whose purchase is waiting on Santa's phone
 
   function svg(tag, attrs = {}, text) {
     const el = document.createElementNS(SVGNS, tag);
@@ -92,7 +119,7 @@
     passes.forEach((p) => {
       const at = pos[p.pass_id]; if (!at) return;
       const prev = seen.get(p.pass_id);
-      const cls = ["pnode", p.status, p.status === "revoked" && !naughty.has(p.pass_id) ? "grounded" : "", prev === undefined ? "is-new" : "", prev && prev !== p.status ? "changed" : ""].join(" ");
+      const cls = ["pnode", p.status, p.status === "active" && waiting.has(p.holder) ? "waiting" : "", p.status === "revoked" && !naughty.has(p.pass_id) ? "grounded" : "", prev === undefined ? "is-new" : "", prev && prev !== p.status ? "changed" : ""].join(" ");
       seen.set(p.pass_id, p.status);
       const g = svg("g", { class: cls, transform: `translate(${at.x},${at.y})` });
       const isRoot = !pos[p.parent_id];
@@ -117,6 +144,7 @@
           : d === "stolen" ? "The hijacked elf grabbed this decoy. The Grinch thinks it's Santa's card." : "The Grinch used the decoy. The store blocked it and named this pass as the leak."));
         g.append(badge);
       }
+      if (p.status === "active" && waiting.has(p.holder)) g.append(svg("text", { class: "wait-txt", x: NODE_W / 2, y: -10 }, "⏳ WAITING FOR SANTA'S SEAL"));
       g.append(svg("title", {}, `${p.holder} (${p.pass_id}), ${p.status}. Keys: ${keyLine(p)}. ${wc.text}.`));
       g.setAttribute("data-testid", `pass-${p.pass_id}`);
       g.setAttribute("aria-label", `${p.holder} pass, ${p.status}, ${wc.text}`);
@@ -143,9 +171,9 @@
   function buzz(ev) {
     clearTimeout(buzzTimer); // a quick second approval must not be hidden by the last one's fade-out
     const el = $("buzz");
-    el.innerHTML = `<div class="phone"><div class="notch"></div><div class="ntf"><b>🎅 Santa's seal needed</b>
-      ${esc(ev.holder)} wants <b>${esc(ev.item)}</b> for <b>${dollars(ev.amount_cents)}</b></div></div>
-      <div class="buzz-label">📳 Buzzing your phone…</div>`;
+    el.innerHTML = `<div class="ntf"><b>🎅 Santa's seal needed</b>
+      ${esc(ev.holder)} wants <b>${esc(ev.item)}</b> for <b class="amt">${dollars(ev.amount_cents)}</b></div>
+      <div class="buzz-label">📳 Buzzing…</div>`;
     el.className = "buzz show";
   }
   function unbuzz(decision) {
@@ -154,7 +182,7 @@
     el.querySelector(".buzz-label").textContent =
       decision === "approve" ? "✅ Sealed: approved" : decision === "timeout" ? "⌛ No answer: not bought" : "🪨 Denied";
     el.classList.add(decision === "approve" ? "ok" : "no");
-    buzzTimer = setTimeout(() => { el.className = "buzz"; }, 1600);
+    buzzTimer = setTimeout(() => { el.className = "buzz"; el.innerHTML = PHONE_IDLE; }, 2600);
   }
 
   function showCard(ev) {
@@ -187,6 +215,7 @@
         a.className = `act a${ev.act}`;
         a.innerHTML = `<div class="act-num">Act ${esc(ev.act)}</div><div class="act-title">${esc(ev.title)}</div><div class="act-sub">${esc(ev.subtitle)}</div>`;
         void a.offsetWidth; a.classList.add("flash");
+        setProgress(Number(ev.act)); titleCard(ev); narrate(ev.subtitle || ev.title, "actnar");
         feed(esc(ev.title), "actline");
         document.body.classList.toggle("grinch-time", String(ev.title).toLowerCase().includes("grinch"));
         break;
@@ -200,14 +229,16 @@
       case "card": showCard(ev); break;
       case "tree": passes = ev.passes; renderTree(); break;
       case "approval_pending":
+        waiting.add(ev.holder); renderTree();
+        narrate(`📳 ${ev.holder} wants ${ev.item} for ${dollars(ev.amount_cents)}: over the cap, so Santa's phone buzzes.`, "wait");
         $("approvals").innerHTML = `<div class="approval" id="apr-${esc(ev.req_id)}">
-          <div><strong>📱 ${esc(ev.holder)}</strong> wants <strong>${esc(ev.item)}</strong> for <strong>${dollars(ev.amount_cents)}</strong><br>
-          <small>order ${esc(ev.order_id)} · request ${esc(ev.req_id)} · sent to your phone via ntfy</small></div>
+          <div><small>order ${esc(ev.order_id)} · request ${esc(ev.req_id)} · via ntfy</small></div>
           <div class="actions"><button class="approve" data-req="${esc(ev.req_id)}" data-d="approve">Approve</button>
           <button class="deny" data-req="${esc(ev.req_id)}" data-d="deny">Deny</button></div></div>`;
         buzz(ev);
         break;
       case "approval_resolved":
+        waiting.clear(); renderTree();
         $("approvals").innerHTML = `<p class="empty">${esc(ev.req_id)}: <strong>${esc(ev.decision)}</strong> via ${esc(ev.via)}</p>`;
         unbuzz(ev.decision);
         break;
@@ -236,6 +267,10 @@
           <dt>Got</dt><dd>${esc((ev.got || []).join("; "))}</dd>
           <dt>Keys usable</dt><dd>${(ev.keys_usable || []).length ? esc(ev.keys_usable.join(", ")) : "none"}</dd>
           <dt>Secret values</dt><dd class="zero">${esc(ev.secret_values)}</dd></dl>
+          <div class="cancant"><div class="can"><div class="lbl">Stolen key CAN</div><ul>${(ev.keys_usable || []).length
+            ? ev.keys_usable.map((k) => `<li>use ${esc(k)}</li>`).join("") : "<li>nothing at all</li>"}</ul></div>
+          <div class="cant"><div class="lbl">Stolen key CAN'T</div><ul><li>read any secret value</li><li>spend past the cap</li>
+            <li>reuse the old key (401, rotated)</li><li>reach any pass above it</li></ul></div></div>
           ${ev.secret_values === 0 && !(ev.keys_usable || []).length ? '<div class="coal">🪨 All the Grinch got was a lump of coal.</div>' : ""}
           ${blastRadius(ev)}
           <div id="decoy-slot">${decoys.get(ev.pass_id) === "stolen" ? decoyButtonHtml(ev.holder) : ""}</div>`;

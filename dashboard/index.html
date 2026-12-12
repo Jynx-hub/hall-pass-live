@@ -4,6 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Hall Pass</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,800&family=Inter:wght@400;600;700&family=JetBrains+Mono:wght@400;600&display=swap">
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
@@ -25,6 +27,13 @@
     <div class="act-title">The workshop is quiet… for now</div>
     <div class="act-sub">Three acts, one Grinch, zero leaked keys. Press “Start Christmas Eve”.</div>
   </section>
+  <ol id="acts" class="acts" aria-label="Story progress">
+    <li data-act="1"><b>1</b> Santa grants passes</li>
+    <li data-act="2"><b>2</b> The gift elf shops</li>
+    <li data-act="3"><b>3</b> The Grinch strikes</li>
+    <li data-act="4"><b>🎄</b> Receipts</li>
+  </ol>
+  <div id="narrator" class="narrator" aria-live="polite"><span class="mic">🎙️</span><span id="narration">Waiting for Christmas Eve to begin…</span></div>
 
   <details id="control" class="control" open data-testid="control-panel">
     <summary>🎛️ Santa's Control Panel <span class="sum-hint">change the numbers so every run is different</span>
@@ -59,40 +68,45 @@
   </details>
 
   <main>
-    <div class="col">
-      <section class="panel">
-        <h2>🎁 The Present Tree <span class="legend"><i class="dot active"></i>wrapped (active) <i class="dot revoked"></i>naughty <i class="dot grounded"></i>grounded <i class="dot expired"></i>delivered</span></h2>
-        <p class="hint">Each pass is a wrapped present: only the keys that elf's job needs. A helper's present is always smaller than its boss's.</p>
-        <div id="tree" class="tree"><p class="empty">No presents wrapped yet. Elves hold nothing until a job starts.</p></div>
-      </section>
+    <section class="panel hero">
+      <h2>🎁 The Pass Tree <span class="legend"><i class="dot active"></i>active <i class="dot waiting"></i>waiting for Santa <i class="dot revoked"></i>revoked <i class="dot grounded"></i>grounded <i class="dot expired"></i>delivered</span></h2>
+      <p class="hint">Each pass is a wrapped present holding only the keys that elf's job needs. A helper's pass is always smaller than its boss's.</p>
+      <div id="tree" class="tree"><p class="empty">No presents wrapped yet. Elves hold nothing until a job starts.</p></div>
+    </section>
 
-      <section class="panel">
-        <h2>🔏 Santa's Seal</h2>
-        <div id="approvals"><p class="empty">Nothing waiting for Santa's seal. Gifts over $50 buzz his phone.</p></div>
+    <aside class="rail">
+      <section class="panel phone-panel">
+        <h2>📱 Santa's Phone</h2>
+        <div class="phone-frame">
+          <div class="notch"></div>
+          <div class="screen">
+            <div class="clock">11:58<small>Christmas Eve</small></div>
+            <div id="buzz" class="buzz" aria-live="assertive"><div class="ntf idle">🔕 No requests. Gifts over the cap buzz here.</div></div>
+            <div id="approvals"><p class="empty">Nothing waiting for Santa's seal. Gifts over $50 buzz his phone.</p></div>
+          </div>
+        </div>
       </section>
 
       <section class="panel grinch" id="grinch-panel">
-        <h2>😈 The Grinch's Lair</h2>
-        <div id="grinch"><p class="empty">The Grinch is lurking. He hasn't struck yet.</p></div>
+        <h2>😈 The Grinch's View</h2>
+        <div id="grinch"><p class="empty">The Grinch is lurking. He hasn't struck yet. When he does, this shows exactly what his stolen key can and can't do.</p></div>
       </section>
-    </div>
+    </aside>
 
-    <div class="col">
-      <section class="panel">
-        <h2>📻 Elf Radio <span class="live">● LIVE</span></h2>
-        <ol id="feed" class="feed"></ol>
-      </section>
+    <section class="panel">
+      <h2>📻 Elf Radio <span class="live">● LIVE</span></h2>
+      <ol id="feed" class="feed"></ol>
+    </section>
 
-      <section class="panel">
-        <h2>📜 Santa's Logbook <button id="replay" class="ghost" data-testid="replay" aria-label="Replay every receipt">↺ Replay the night</button></h2>
-        <p class="hint">Every request, in order. Names and pass ids only: you can replay everything and leak nothing.</p>
-        <ol id="receipts" class="receipts"></ol>
-      </section>
-    </div>
+    <section class="panel">
+      <h2>📜 Santa's Logbook <button id="replay" class="ghost" data-testid="replay" aria-label="Replay every receipt">↺ Replay the night</button></h2>
+      <p class="hint">Every request, in order. Names and pass ids only: you can replay everything and leak nothing.</p>
+      <ol id="receipts" class="receipts"></ol>
+    </section>
   </main>
 
   <div id="cards" class="cards" aria-live="polite"></div>
-  <div id="buzz" class="buzz" aria-live="assertive"></div>
+  <div id="titlecard" class="titlecard" aria-hidden="true"><div class="tc-num"></div><div class="tc-title"></div><div class="tc-sub"></div></div>
   <script src="/static/app.js"></script>
 </body>
 </html>
