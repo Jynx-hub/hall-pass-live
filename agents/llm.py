@@ -6,6 +6,8 @@ send if a secret value would leave the broker.
 
 Interface: complete(messages, tools=None, json_mode=False) ->
     {"content": str | None, "tool_calls": [{"id": str, "name": str, "arguments": dict}]}
+Tool-call arguments that aren't a JSON object come back as {"__malformed__": True}
+(never the raw text); agents/tools.py turns that into a "bad arguments" tool result.
 """
 from __future__ import annotations
 
@@ -23,10 +25,10 @@ class LLM(Protocol):
 
 
 class GrokLLM:
-    def __init__(self, api_key: str, model: str | None = None) -> None:
+    def __init__(self, api_key: str, model: str | None = None, timeout: float = 30) -> None:
         from openai import OpenAI
 
-        self.client = OpenAI(api_key=api_key, base_url=config.GROK_BASE_URL)
+        self.client = OpenAI(api_key=api_key, base_url=config.GROK_BASE_URL, timeout=timeout, max_retries=1)
         self.model = model or config.grok_model()
 
     def complete(self, messages, tools=None, json_mode=False):
@@ -41,22 +43,31 @@ class GrokLLM:
             try:
                 args = json.loads(tc.function.arguments or "{}")
             except ValueError:
-                args = {}
+                args = None
+            if not isinstance(args, dict):
+                args = {"__malformed__": True}
             calls.append({"id": tc.id, "name": tc.function.name, "arguments": args})
         return {"content": msg.content, "tool_calls": calls}
 
 
 class GuardedLLM:
-    """Wraps any LLM; refuses to send messages containing a known secret."""
+    """Wraps any LLM; refuses to send messages or tool schemas containing a known secret."""
 
     def __init__(self, inner: LLM, redactor: Redactor) -> None:
         self.inner = inner
         self.redactor = redactor
         self.sent: list[list[dict]] = []
+        self.sent_tools: list[list[dict]] = []
+
+    @property
+    def model(self) -> str:
+        return getattr(self.inner, "model", "unknown")
 
     def complete(self, messages, tools=None, json_mode=False):
         self.redactor.assert_clean(messages, "model messages")
+        self.redactor.assert_clean(tools or [], "model tool schemas")
         self.sent.append(json.loads(json.dumps(messages)))
+        self.sent_tools.append(json.loads(json.dumps(tools or [])))
         return self.inner.complete(messages, tools=tools, json_mode=json_mode)
 
 
