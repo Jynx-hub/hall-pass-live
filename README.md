@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/screenshot.png" width="100%" alt="The Hall Pass dashboard before a run. A green banner reads The workshop is quiet… for now, above four ornament steps: Santa grants passes, The gift elf shops, The Grinch strikes, Receipts. The left lane holds the wishlist, the Santa's seal above $50 slider, the chief elf budget, pass lifetime and the Grinch's trick. The middle lane shows the pass tree and the Grinch's haul, Everything without Hall Pass and A lump of coal with it. The right lane shows Santa's phone and the elf radio feed.">
+  <img src="docs/banner.png" width="100%" alt="Hall Pass banner: Santa's Workshop header and the green act banner reading The workshop is quiet… for now, with four steps: Santa grants passes, The gift elf shops, The Grinch strikes, Receipts.">
 </p>
 
 <p align="center">
@@ -21,6 +21,10 @@ The problem is simple. An agent that holds your card, your store password and yo
 **The wedge:** the model never holds a secret. Grok plans the shopping and drives the elves through tool calls, but it only sees pass ids and redacted results. Hall Pass reads the secret from 1Password, does the work itself, and hands back a status. A hijacked elf has nothing to give away.
 
 > 🎬 **Demo video:** <!-- TODO: YouTube demo video link --> _coming soon_
+
+<p align="center">
+  <img src="docs/screenshot.png" width="100%" alt="The Hall Pass dashboard before a run. A green banner reads The workshop is quiet… for now, above four ornament steps: Santa grants passes, The gift elf shops, The Grinch strikes, Receipts. The left lane holds the wishlist, the Santa's seal above $50 slider, the chief elf budget, pass lifetime and the Grinch's trick. The middle lane shows the pass tree and the Grinch's haul, Everything without Hall Pass and A lump of coal with it. The right lane shows Santa's phone and the elf radio feed.">
+</p>
 
 > [!NOTE]
 > Mock mode is the default and needs no keys, no network and no 1Password account. Every value in mock mode is an obviously fake demo value. The repo never uses `.env` files, and no real secret, ntfy topic or token is committed. The live script for presenters is in [DEMO.md](DEMO.md).
