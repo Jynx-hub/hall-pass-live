@@ -29,7 +29,8 @@ def _money(c: int) -> str:
 
 
 SPEEDS = ("slow", "normal", "step")
-NORMAL_FACTOR = 0.25  # "normal" = brisk demo pace (about 2x the old normal)
+NORMAL_FACTOR = 1.6 / 3.5  # "normal" = the old, faster demo pace
+START_FACTOR = 0.4  # Act 1 (setup) runs quicker so the demo gets to the good part sooner
 
 
 class Playback:
@@ -92,6 +93,8 @@ def run_story(hp: HallPass, llm: Any = None, pace: float = 0.0, cfg: dict | None
     cfg = demo_config.normalize(cfg)
     limit, budget, ttl = cfg["approval_limit_cents"], cfg["chief_budget_cents"], cfg["pass_minutes"] * 60
 
+    _in_act1 = [False]
+
     def beat(n: float = 1.0) -> None:
         if control is None:
             if pace:
@@ -103,7 +106,7 @@ def run_story(hp: HallPass, llm: Any = None, pace: float = 0.0, cfg: dict | None
             control.wait_step(emit)
             return
         # sleep in short slices so a switch to step/normal is noticed promptly
-        end = time.monotonic() + pace * n * (NORMAL_FACTOR if control.speed == "normal" else 1.0)
+        end = time.monotonic() + pace * n * (NORMAL_FACTOR if control.speed == "normal" else 1.0) * (START_FACTOR if _in_act1[0] else 1.0)
         while (left := end - time.monotonic()) > 0:
             if control.speed == "step":
                 control.wait_step(emit)
@@ -115,6 +118,7 @@ def run_story(hp: HallPass, llm: Any = None, pace: float = 0.0, cfg: dict | None
     results: dict[str, Any] = {"config": cfg}
 
     # ---------------- Act 1 ----------------
+    _in_act1[0] = True
     emit("act", act=1, title="Act 1: The List", subtitle="The chief elf plans; Hall Pass hands out passes.")
     beat()
     wishlist = [{"item": g["item"], "for": g["for"]} for g in cfg["wishlist"]]
@@ -147,6 +151,7 @@ def run_story(hp: HallPass, llm: Any = None, pace: float = 0.0, cfg: dict | None
 
     # ---------------- Act 2 ----------------
     headline = _money(big[0]["amount_cents"]) if big else "Big"
+    _in_act1[0] = False
     emit("act", act=2, title=f"Act 2: The {headline} Gift",
          subtitle=f"Over the {_money(limit)} limit? Your phone decides, not the elf.")
     beat()
