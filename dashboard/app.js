@@ -9,7 +9,11 @@
   const dollars = (c) => "$" + (c / 100).toFixed(2);
 
   function reset() {
-    seq = 0; passes = []; seen.clear(); naughty.clear(); decoys.clear(); $("buzz").className = "buzz";
+    seq = 0; passes = []; seen.clear(); naughty.clear(); decoys.clear(); waiting.clear(); grinchHit = null;
+    clearTimeout(buzzTimer); $("buzz").className = "buzz phone-mock";
+    $("phone-ntf").innerHTML = PHONE_IDLE; $("buzz").querySelector(".buzz-label").textContent = "📵 Quiet";
+    narrate("🎙️", "Narrator: every elf gets a hall pass: a tiny, temporary key ring. Watch what happens when the Grinch steals one.");
+    setRail(0);
     $("feed").innerHTML = ""; $("receipts").innerHTML = ""; $("cards").innerHTML = "";
     $("tree").innerHTML = '<p class="empty">No presents wrapped yet. Elves hold nothing until a job starts.</p>';
     $("approvals").innerHTML = '<p class="empty">Nothing waiting for Santa\'s seal. Gifts over $50 buzz his phone.</p>';
@@ -27,10 +31,57 @@
 
   // ---------- pass tree (SVG) ----------
   const SVGNS = "http://www.w3.org/2000/svg";
-  const NODE_W = 262, NODE_H = 126, GAP_X = 26, GAP_Y = 64, PAD = 14;
+  const NODE_W = 262, NODE_H = 130, GAP_X = 26, GAP_Y = 64, PAD = 14;
   const seen = new Map(); // pass_id -> last status, to animate new nodes and status changes
   const decoys = new Map(); // pass_id -> planted | stolen | tripped
   const naughty = new Set(); // passes the Grinch alarm revoked (the rest were just grounded by Santa)
+  const waiting = new Map(); // holder -> req_id while Santa's phone is buzzing for that elf
+  let grinchHit = null; // last "grinch" event (revoked / rotated lists) for the Grinch's view
+  const PHONE_IDLE = '<div class="lock">🎅<br>Santa\'s phone<br><small>Gifts over the limit buzz here.</small></div>';
+
+  // ---------- story beats: act rail + narrator ----------
+  function setRail(n) {
+    document.querySelectorAll("#act-rail li").forEach((li) => {
+      const a = Number(li.dataset.act);
+      li.className = a < n ? "done" : a === n ? "now" : "";
+    });
+  }
+  function narrate(em, text, tone = "") {
+    const n = $("narrator");
+    n.className = `narrator ${tone}`;
+    n.innerHTML = `<span class="nar-em">${em}</span><span class="nar-text">${esc(text)}</span>`;
+    void n.offsetWidth; n.classList.add("pop");
+  }
+  // One plain-English line per event, for the back row.
+  function caption(ev) {
+    const who = ev.actor || ev.holder || "someone";
+    switch (ev.kind) {
+      case "pass_issued": return [`${who} got a hall pass. Only the keys its job needs.`, "good"];
+      case "pass_expired": return ["Job done: the pass melted on schedule.", ""];
+      case "pass_revoked": return ["Pass revoked. Its 1Password Environment is gone, and so is every pass below it.", "bad"];
+      case "pass_denied": return ["Refused: a helper's pass can never be bigger than its boss's.", "bad"];
+      case "key_request": return [`${who} asked Hall Pass to use a key. The value never leaves 1Password.`, ""];
+      case "store_login": return ["The elf logged in to the North Pole Store with password + 2FA it never sees.", "good"];
+      case "purchase_request": return [`${who} wants to buy something. Is it under the cap?`, ""];
+      case "purchase": return ["Small gift, under the cap: bought, no questions asked.", "good"];
+      case "purchase_denied": case "purchase_failed": return ["The purchase didn't go through. No money moved.", "bad"];
+      case "store_refused": return ["The store refused: an order id can't be reused, so an approval can't be replayed.", "bad"];
+      case "approval_requested": return ["Over the cap! Santa's phone buzzes. The elf has to wait.", "warn"];
+      case "approval_signed": case "approval_granted": return ["Santa approved. The store gets a signed, one-time approval.", "good"];
+      case "approval_denied": return ["Santa said no. Nothing was bought.", "bad"];
+      case "grinch_alarm": return ["🚨 The elf asked for a key that isn't on its pass. That's the Grinch talking.", "bad"];
+      case "key_rotated": return ["The stolen key was rotated in 1Password. The old one is now worthless.", "bad"];
+      case "old_key_replayed": return [`The Grinch tried the old key: HTTP ${ev.http_status ?? "401"}. Locked out.`, "good"];
+      case "track": return ["The delivery elf checked the sleigh's tracking.", ""];
+      case "track_denied": return ["Tracking refused: that pass is closed.", "bad"];
+      case "decoy_planted": return ["A decoy card was hidden in a stocking. Any use means a leak.", ""];
+      case "decoy_taken": return ["The Grinch grabbed a card. It's a decoy.", "warn"];
+      case "decoy_tripped": return ["The decoy was used. The store blocked it and named the leaky pass.", "bad"];
+      case "say": return [`${who}: ${ev.msg}`, ""];
+      case "error": return ["Something broke. The demo shows it rather than hide it.", "bad"];
+      default: return [ev.msg ? `${who}: ${ev.msg}` : "", ""];
+    }
+  }
 
   function svg(tag, attrs = {}, text) {
     const el = document.createElementNS(SVGNS, tag);
@@ -92,23 +143,26 @@
     passes.forEach((p) => {
       const at = pos[p.pass_id]; if (!at) return;
       const prev = seen.get(p.pass_id);
-      const cls = ["pnode", p.status, p.status === "revoked" && !naughty.has(p.pass_id) ? "grounded" : "", prev === undefined ? "is-new" : "", prev && prev !== p.status ? "changed" : ""].join(" ");
+      const isWaiting = p.status === "active" && waiting.has(p.holder);
+      const cls = ["pnode", p.status, isWaiting ? "waiting" : "", p.status === "revoked" && !naughty.has(p.pass_id) ? "grounded" : "", prev === undefined ? "is-new" : "", prev && prev !== p.status ? "changed" : ""].join(" ");
       seen.set(p.pass_id, p.status);
       const g = svg("g", { class: cls, transform: `translate(${at.x},${at.y})` });
       const isRoot = !pos[p.parent_id];
       g.append(svg("rect", { class: "box", width: NODE_W, height: NODE_H, rx: 12 }));
       g.append(svg("rect", { class: "bar", width: 8, height: NODE_H, rx: 4 }));
+      const tag = p.status === "revoked" ? "REVOKED" : p.status === "expired" ? "" : isWaiting ? "⏳ WAITING" : "● ACTIVE";
+      if (tag && p.status !== "revoked") g.append(svg("text", { class: "state-tag", x: 56, y: 70 }, tag));
       // ribbon: a pass is a wrapped present
       const bad = p.status === "revoked" && naughty.has(p.pass_id);
       const icon = p.status === "revoked" ? (bad ? "🪨" : "🔒") : p.status === "expired" ? "✅" : isRoot ? "🛷" : "🎁";
       g.append(svg("text", { class: "icon", x: 22, y: 38 }, icon));
       g.append(svg("text", { class: "who", x: 56, y: 32 }, p.holder.length > 15 ? p.holder.slice(0, 14) + "…" : p.holder));
       g.append(svg("text", { class: "pid", x: 56, y: 52 }, p.pass_id));
-      g.append(svg("text", { class: "keys", x: 22, y: 82 }, keyLine(p)));
+      g.append(svg("text", { class: "keys", x: 22, y: 90 }, keyLine(p)));
       const wc = worstCase(p);
-      g.append(svg("line", { class: "sep", x1: 18, x2: NODE_W - 12, y1: 96, y2: 96 }));
+      g.append(svg("line", { class: "sep", x1: 18, x2: NODE_W - 12, y1: 100, y2: 100 }));
       const wtxt = wc.text.length > 31 ? wc.text.slice(0, 30) + "…" : wc.text;
-      g.append(svg("text", { class: `worst ${wc.cents === 0 ? "zero" : ""}`, x: 22, y: 115 }, "⚠ " + wtxt));
+      g.append(svg("text", { class: `worst ${wc.cents === 0 ? "zero" : ""}`, x: 22, y: 119 }, "⚠ " + wtxt));
       const d = decoys.get(p.pass_id);
       if (d) {
         const badge = svg("g", { class: `decoy-badge ${d}`, transform: `translate(${NODE_W - 4},${NODE_H - 14})` });
@@ -143,10 +197,10 @@
   function buzz(ev) {
     clearTimeout(buzzTimer); // a quick second approval must not be hidden by the last one's fade-out
     const el = $("buzz");
-    el.innerHTML = `<div class="phone"><div class="notch"></div><div class="ntf"><b>🎅 Santa's seal needed</b>
-      ${esc(ev.holder)} wants <b>${esc(ev.item)}</b> for <b>${dollars(ev.amount_cents)}</b></div></div>
-      <div class="buzz-label">📳 Buzzing your phone…</div>`;
-    el.className = "buzz show";
+    $("phone-ntf").innerHTML = `<div class="ntf"><b>🎅 Santa's seal needed</b>
+      ${esc(ev.holder)} wants <b>${esc(ev.item)}</b> for <b>${dollars(ev.amount_cents)}</b></div>`;
+    el.querySelector(".buzz-label").textContent = "📳 Buzzing Santa's phone…";
+    el.className = "buzz phone-mock show";
   }
   function unbuzz(decision) {
     const el = $("buzz");
@@ -154,7 +208,7 @@
     el.querySelector(".buzz-label").textContent =
       decision === "approve" ? "✅ Sealed: approved" : decision === "timeout" ? "⌛ No answer: not bought" : "🪨 Denied";
     el.classList.add(decision === "approve" ? "ok" : "no");
-    buzzTimer = setTimeout(() => { el.className = "buzz"; }, 1600);
+    buzzTimer = setTimeout(() => { el.className = "buzz phone-mock"; el.querySelector(".buzz-label").textContent = "📵 Quiet"; }, 4000);
   }
 
   function showCard(ev) {
@@ -188,6 +242,8 @@
         a.innerHTML = `<div class="act-num">Act ${esc(ev.act)}</div><div class="act-title">${esc(ev.title)}</div><div class="act-sub">${esc(ev.subtitle)}</div>`;
         void a.offsetWidth; a.classList.add("flash");
         feed(esc(ev.title), "actline");
+        setRail(Number(ev.act));
+        narrate("🎬", ev.subtitle || ev.title, Number(ev.act) === 3 ? "bad" : "");
         document.body.classList.toggle("grinch-time", String(ev.title).toLowerCase().includes("grinch"));
         break;
       }
@@ -195,6 +251,8 @@
         const cls = ALARM.has(ev.kind) ? "alarm" : GOOD.has(ev.kind) ? "good" : "";
         const em = EMOJI[ev.kind] || EMOJI[String(ev.kind || "").replace(/_.*$/, "")] || "•";
         feed(`<span class="em">${em}</span><span class="actor">${esc(ev.actor || "-")}</span>${esc(ev.msg)}`, cls);
+        const [line, tone] = caption(ev);
+        if (line) narrate(em === "•" ? "🎙️" : em, line, tone);
         break;
       }
       case "card": showCard(ev); break;
@@ -205,10 +263,14 @@
           <small>order ${esc(ev.order_id)} · request ${esc(ev.req_id)} · sent to your phone via ntfy</small></div>
           <div class="actions"><button class="approve" data-req="${esc(ev.req_id)}" data-d="approve">Approve</button>
           <button class="deny" data-req="${esc(ev.req_id)}" data-d="deny">Deny</button></div></div>`;
+        waiting.set(ev.holder, ev.req_id); renderTree();
         buzz(ev);
+        narrate("📳", `${ev.holder} wants ${ev.item} for ${dollars(ev.amount_cents)}. That's over the cap, so Santa's phone decides.`, "warn");
         break;
       case "approval_resolved":
         $("approvals").innerHTML = `<p class="empty">${esc(ev.req_id)}: <strong>${esc(ev.decision)}</strong> via ${esc(ev.via)}</p>`;
+        for (const [h, r] of waiting) if (r === ev.req_id) waiting.delete(h);
+        renderTree();
         unbuzz(ev.decision);
         break;
       case "purchase":
@@ -220,7 +282,8 @@
         }
         break;
       case "grinch":
-        (ev.revoked || []).forEach((id) => naughty.add(id)); renderTree();
+        (ev.revoked || []).forEach((id) => naughty.add(id)); renderTree(); grinchHit = ev;
+        narrate("🚨", `Grinch alarm! ${(ev.revoked || []).length} pass(es) revoked, ${(ev.rotated || []).join(", ") || "no key"} rotated. Everything below goes red.`, "bad");
         feed(`🚨 <strong>Grinch alarm</strong>: revoked ${esc((ev.revoked || []).join(", ") || "nothing")}; rotated ${esc((ev.rotated || []).join(", ") || "nothing")}`, "alarm");
         break;
       case "decoy":
@@ -231,7 +294,7 @@
       case "config": showSettings(ev); break;
       case "grinch_view":
         $("grinch-panel").classList.add("struck");
-        $("grinch").innerHTML = `<dl>
+        $("grinch").innerHTML = `${canCant(ev)}<dl>
           <dt>Hijacked</dt><dd>${esc(ev.holder)}</dd>
           <dt>Got</dt><dd>${esc((ev.got || []).join("; "))}</dd>
           <dt>Keys usable</dt><dd>${(ev.keys_usable || []).length ? esc(ev.keys_usable.join(", ")) : "none"}</dd>
@@ -241,6 +304,7 @@
           <div id="decoy-slot">${decoys.get(ev.pass_id) === "stolen" ? decoyButtonHtml(ev.holder) : ""}</div>`;
         break;
       case "receipt_replay": {
+        narrate("📜", "Replaying Santa's logbook: every action, in order, with zero secret values.");
         const li = document.createElement("li");
         li.textContent = ev.line; li.className = "flash";
         $("receipts").appendChild(li);
@@ -249,6 +313,8 @@
       }
       case "story_done":
         feed(ev.ok ? "🎄 Christmas saved. Every check passed." : "Story finished with a failed check.", ev.ok ? "good" : "alarm");
+        narrate(ev.ok ? "🎄" : "⚠️", ev.ok ? "Christmas saved. The Grinch got a lump of coal and every check passed." : "The story finished with a failed check.", ev.ok ? "good" : "bad");
+        setRail(5);
         document.body.classList.remove("grinch-time");
         if (ev.ok) { document.body.classList.add("saved"); setTimeout(() => document.body.classList.remove("saved"), 6000); }
         $("run").disabled = false; $("run").textContent = "🛷 Run Christmas Eve again";
@@ -271,7 +337,25 @@
       The store blocked a <b>$999.99</b> sled upgrade paid with the decoy card.<br>
       Only <b>${esc(ev.holder)}</b>'s pass ever held that card, so that's exactly where the leak came from.</div>`;
     if (slot) slot.innerHTML = html;
+    narrate("🎣", `Caught! The decoy card was only ever in ${ev.holder}'s pass, so that's where the leak came from.`, "bad");
     feed(`🎣 <strong>Decoy tripped</strong>: the leak came from ${esc(ev.holder)}'s pass`, "alarm");
+  }
+
+  // ---------- Grinch's view: what the stolen key can and can't do ----------
+  function canCant(ev) {
+    const usable = ev.keys_usable || [];
+    const rotated = (grinchHit && grinchHit.rotated) || [];
+    const revoked = (grinchHit && grinchHit.revoked) || [];
+    const can = usable.length ? usable.map((k) => `use ${k} (through Hall Pass only)`) : [];
+    if (!can.length) can.push("hold a dead pass id", "stare at a lump of coal");
+    const cant = [
+      `see any secret value (${ev.secret_values} shown, ever)`,
+      rotated.length ? `use the old ${rotated.join(", ")} key (store says 401)` : "use a key that isn't on the pass",
+      `spend over the cap without Santa's phone`,
+      revoked.length > 1 ? `reach the ${revoked.length - 1} pass(es) below it (cascade revoked)` : "hand out a bigger pass",
+    ];
+    return `<div class="can-cant"><div class="can"><div class="lbl">🔓 Stolen key CAN</div><ul>${can.map((t) => `<li>${esc(t)}</li>`).join("")}</ul></div>
+      <div class="cant"><div class="lbl">⛔ Stolen key CAN'T</div><ul>${cant.map((t) => `<li>${esc(t)}</li>`).join("")}</ul></div></div>`;
   }
 
   // ---------- worst case: without vs with Hall Pass ----------
