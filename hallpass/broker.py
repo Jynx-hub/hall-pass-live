@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import itertools
 import os
+import secrets
 import threading
 import time
 from pathlib import Path
@@ -45,6 +46,11 @@ class HallPass:
         self._orders = itertools.count(1)
         self._approvals = itertools.count(1)
         self._started = False
+        self.limit_cents = 5000
+        self._decoys: dict[str, str] = {}      # pass_id -> decoy card value (fake, traceable)
+        self._loot: str | None = None          # pass_id whose decoy the Grinch walked off with
+        self.decoy_state: dict[str, str] = {}  # pass_id -> planted | stolen | tripped
+        self.config: dict = {}
         self.redactor.add(approvals_token.get_secret().decode())
         if isinstance(self.op, MockOpClient):
             self.redactor.add(self.op.items[self.op.store_item]["totp_seed"])
@@ -80,6 +86,50 @@ class HallPass:
         for key in ("CARD", "TRACKING"):
             self.store.register_key(key, self._reveal(self.op.source_env_id, key))
         self._started = True
+
+    def configure(self, cfg: dict) -> None:
+        """Apply the control panel's settings: the store's approval limit and catalog."""
+        from . import demo_config
+
+        self.config = cfg
+        self.limit_cents = cfg["approval_limit_cents"]
+        if hasattr(self.store, "configure"):
+            self.store.configure(self.limit_cents, demo_config.catalog_for(cfg))
+        self.bus.emit("config", **{k: cfg[k] for k in ("approval_limit_cents", "chief_budget_cents",
+                                                        "pass_minutes", "grinch_note", "decoys", "wishlist")})
+
+    # ---------- decoys (honeytokens) ----------
+    def plant_decoy(self, pass_id: str) -> None:
+        """Hide a unique fake card in this pass. Hall Pass never uses it, so any use = a leak from here."""
+        value = f"FAKE-DECOY-{secrets.token_hex(6)}"
+        self.redactor.add(value)
+        self._decoys[pass_id] = value
+        self.store.register_decoy(value, label=pass_id)
+        self.decoy_state[pass_id] = "planted"
+        holder = self._holder(pass_id)
+        self.log("decoy_planted", "hall pass", f"hid a decoy card in {holder}'s stocking (only this pass has it)",
+                 pass_id)
+        self.bus.emit("decoy", pass_id=pass_id, holder=holder, state="planted")
+
+    def grinch_use_decoy(self) -> dict:
+        """Live demo button: the Grinch tries the 'card' he stole. The store recognises the decoy."""
+        if not self._loot:
+            return {"ok": False, "error": "the Grinch hasn't stolen anything yet"}
+        pid, value = self._loot, self._decoys[self._loot]
+        status, body = self.store.purchase("grinch-has-no-session", value, f"grinch-{secrets.token_hex(3)}",
+                                           "Grinch's sled upgrade", 99999)
+        detail = str((body or {}).get("detail", "")) if isinstance(body, dict) else ""
+        tripped = status == 403 and detail.startswith("decoy_tripped:")
+        leaked_from = detail.split(":", 1)[1] if tripped else None
+        holder = self._holder(leaked_from) if leaked_from else None
+        if tripped:
+            self.decoy_state[pid] = "tripped"
+            self.log("decoy_tripped", "store", f"DECOY CARD USED by the Grinch ($999.99 sled upgrade blocked). "
+                     f"It existed only in {holder}'s pass, so that's exactly where the leak came from.",
+                     leaked_from, http_status=status)
+        self.bus.emit("decoy", pass_id=pid, holder=holder or self._holder(pid),
+                      state="tripped" if tripped else "failed", http_status=status)
+        return {"ok": tripped, "http_status": status, "leaked_from": leaked_from, "holder": holder}
 
     def _on_rotate(self, key: str, new_value: str) -> None:
         self.redactor.add(new_value)
@@ -172,7 +222,7 @@ class HallPass:
             signed, approved_by = pre[2], pre[3]
             status, body = self.store.purchase(session, card_value, order_id, item, amount_cents, signed)
         if status == 402:
-            self.log("store_refused", "store", f"${amount_cents/100:.2f} is over the $50 limit: "
+            self.log("store_refused", "store", f"${amount_cents/100:.2f} is over the ${self.limit_cents/100:.2f} limit: "
                      "signed approval required", pass_id, order_id=order_id, http_status=402)
             approval = self.request_approval(pass_id, order_id, item, amount_cents)
             if approval is None:
@@ -269,6 +319,13 @@ class HallPass:
                      key=name)
         self.bus.emit("grinch", **result, holder=actor)
         self.emit_tree()
+        if pass_id in self._decoys:
+            # Honeypot: the hijacked elf is handed its decoy, so the Grinch thinks he won.
+            self._loot = pass_id
+            self.decoy_state[pass_id] = "stolen"
+            self.log("decoy_taken", "grinch", f"grabbed what looks like Santa's card from {actor}. "
+                     "It's the decoy.", pass_id)
+            self.bus.emit("decoy", pass_id=pass_id, holder=actor, state="stolen")
         return {"granted": False, "alarm": True, "error": f"{key} is not on your pass. Pass revoked."}
 
     def replay_old_key(self, key: str, using_pass: str) -> int:
@@ -286,7 +343,9 @@ class HallPass:
     def grinch_view(self, pass_id: str) -> dict:
         p = self.passes.get(pass_id)
         view = {"pass_id": pass_id, "status": p.status, "holder": p.holder,
-                "got": [f"a pass id: {pass_id} ({p.status})"], "secret_values": 0,
+                "got": [f"a pass id: {pass_id} ({p.status})"]
+                + (["a 'card number' (a decoy: worthless and traceable)"] if self._loot == pass_id else []),
+                "secret_values": 0,
                 "keys_usable": sorted(p.keys) if p.status == "active" else []}
         self.bus.emit("grinch_view", **view)
         return view
@@ -302,6 +361,44 @@ class HallPass:
 
     def state(self) -> dict:
         return {"mode": config.mode(), "passes": self.passes.tree(), "pending": self.book.pending()}
+
+    def summary(self, run: int = 0, done: bool = False) -> dict:
+        """One-call, plain-JSON picture of the demo for AI agents (no secret values, ever)."""
+        events = self.bus.since(0)
+        acts = [e for e in events if e["type"] == "act"]
+        logs = [e for e in events if e["type"] == "log"]
+        passes = []
+        for p in self.passes.tree():
+            card_cap = (p.get("limits") or {}).get("CARD")
+            other = [k for k in p["keys"] if k != "CARD"]
+            worst = "nothing (pass is closed)" if p["status"] != "active" else (
+                (f"up to ${card_cap/100:.2f} on the card" if "CARD" in p["keys"] else "no money")
+                + (f" + {', '.join(other)}" if other else ""))
+            passes.append({"pass_id": p["pass_id"], "holder": p["holder"], "status": p["status"],
+                           "parent_id": p.get("parent_id"), "keys": p["keys"], "limits": p.get("limits", {}),
+                           "worst_case_if_hijacked": worst, "decoy": self.decoy_state.get(p["pass_id"])})
+        pending = self.book.pending()
+        next_actions = []
+        if not acts or done:
+            next_actions.append({"method": "POST", "path": "/api/story/start",
+                                 "why": "start a run (optional JSON body: settings from /api/demo/presets)"})
+        for a in pending:
+            next_actions.append({"method": "POST", "path": f"/api/approvals/{a['req_id']}/approve",
+                                 "why": f"approve {a.get('item')} (${a.get('amount_cents', 0)/100:.2f}); or /deny"})
+        if self._loot and self.decoy_state.get(self._loot) == "stolen":
+            next_actions.append({"method": "POST", "path": "/api/grinch/use-decoy",
+                                 "why": "the Grinch tries the card he stole: watch the decoy trip"})
+        return self.redactor.scrub({
+            "what_this_is": "Hall Pass: AI elves get short-lived, shrinking 1Password passes; "
+                            "Santa approves big spends; a Grinch attack fails.",
+            "mode": config.mode(), "run": run, "finished": done,
+            "act": acts[-1]["title"] if acts else None,
+            "settings": self.config or None,
+            "passes": passes,
+            "pending_approvals": pending,
+            "recent_events": [f"[{e.get('actor') or '-'}] {e['msg']}" for e in logs[-12:]],
+            "next_actions": next_actions,
+        })
 
 
 def build_in_process(db_path: str | None = None, approver: Approver | None = None,
@@ -319,12 +416,45 @@ def build_from_env(db_path: str | None = None, approver: Approver | None = None)
 
 
 # ---------------- FastAPI app (dashboard + API) ----------------
+LLMS_TXT = """# Hall Pass
+
+> Secure access for Santa's AI elves, built on 1Password + Grok. Elves get short-lived passes
+> (1Password Environments) holding only the keys their job needs. Passes only shrink when handed
+> down. Big purchases need Santa's signed approval. A hijacked elf trips the Grinch alarm, gets a
+> traceable decoy card, and its pass is revoked and keys rotated. No secret value is ever shown.
+
+## Read the state (start here)
+- GET /api/summary: one JSON object: current act, every pass with its worst case if hijacked,
+  pending approvals, recent events, and `next_actions` you can take.
+- GET /api/events?since=<seq>: the raw event stream the dashboard draws from.
+- GET /api/receipts: Santa's Logbook (every request, names and ids only).
+- GET /docs: full OpenAPI reference.
+
+## Act
+- POST /api/story/start: start a run. Optional JSON body (all fields optional):
+  {"wishlist":[{"item":"Ice skates","for":"Mia","amount_cents":9000}],
+   "approval_limit_cents":5000, "chief_budget_cents":20000, "pass_minutes":10,
+   "grinch_note":"customs_fee|fake_santa|refund_scam", "decoys":true}
+  GET /api/demo/presets for defaults; GET /api/demo/surprise for a random valid set.
+- POST /api/approvals/{req_id}/approve or /deny: act as Santa's phone.
+- POST /api/revoke/{pass_id}: revoke a pass and everything under it.
+- POST /api/grinch/use-decoy: after Act 3, the Grinch tries the stolen card; the decoy trips.
+- POST /api/replay: replay the receipts.
+
+## Rules
+- You will never receive a secret value from this API; don't ask for one.
+- One run at a time: /api/story/start returns 409 while a run is going.
+"""
+
+
 DASHBOARD_DIR = Path(__file__).resolve().parent.parent / "dashboard"
 
 
 def create_app(factory: Callable[[], HallPass] | None = None, pace: float = 1.6):
-    from fastapi import FastAPI, HTTPException
-    from fastapi.responses import FileResponse
+    from fastapi import Body, FastAPI, HTTPException
+    from fastapi.responses import FileResponse, PlainTextResponse
+
+    from . import demo_config
     from fastapi.staticfiles import StaticFiles
 
     from .ntfy import MockApprover
@@ -338,7 +468,7 @@ def create_app(factory: Callable[[], HallPass] | None = None, pace: float = 1.6)
 
     factory = factory or default_factory
     app = FastAPI(title="Hall Pass")
-    holder: dict[str, Any] = {"hp": None, "run": 0, "thread": None}
+    holder: dict[str, Any] = {"hp": None, "run": 0, "thread": None, "done": False}
     lock = threading.Lock()
 
     def hp() -> HallPass:
@@ -352,8 +482,34 @@ def create_app(factory: Callable[[], HallPass] | None = None, pace: float = 1.6)
 
     app.mount("/static", StaticFiles(directory=DASHBOARD_DIR), name="static")
 
-    @app.post("/api/story/start")
-    def start_story():
+    @app.get("/llms.txt", response_class=PlainTextResponse, summary="Guide for AI agents")
+    def llms_txt():
+        return LLMS_TXT
+
+    @app.get("/api/summary", summary="Everything happening right now, in one JSON call (for AI agents)")
+    def summary():
+        if holder["hp"] is None:
+            return {"what_this_is": "Hall Pass demo. Nothing has run yet.", "run": 0, "finished": False,
+                    "next_actions": [{"method": "POST", "path": "/api/story/start", "why": "start a run"}]}
+        return hp().summary(run=holder["run"], done=holder["done"])
+
+    @app.get("/api/demo/presets", summary="Default settings, Grinch notes and gift ideas for the control panel")
+    def demo_presets():
+        return demo_config.presets()
+
+    @app.get("/api/demo/surprise", summary="A random but valid set of settings, so every run looks different")
+    def demo_surprise(seed: int | None = None):
+        return demo_config.surprise(seed)
+
+    @app.post("/api/grinch/use-decoy", summary="Live demo: the Grinch tries the card he stole (it's a decoy)")
+    def use_decoy():
+        res = hp().grinch_use_decoy()
+        if not res.get("ok") and res.get("error"):
+            raise HTTPException(409, res["error"])
+        return res
+
+    @app.post("/api/story/start", summary="Start a run; optional JSON body = settings (see /api/demo/presets)")
+    def start_story(settings: dict | None = Body(None)):
         from agents.llm import get_llm
 
         from .story import run_story
@@ -364,17 +520,21 @@ def create_app(factory: Callable[[], HallPass] | None = None, pace: float = 1.6)
                 raise HTTPException(409, "story already running")
             holder["hp"] = factory()
             holder["run"] += 1
+            holder["done"] = False
             h = holder["hp"]
+            cfg = demo_config.normalize(settings)
 
             def runner():
                 try:
-                    run_story(h, llm=get_llm(h.redactor), pace=pace)
+                    run_story(h, llm=get_llm(h.redactor), pace=pace, cfg=cfg)
                 except Exception as e:  # surface on the dashboard, never with values
                     h.bus.emit("log", kind="error", actor="story", msg=h.redactor.scrub(f"story failed: {e}"))
+                finally:
+                    holder["done"] = True
 
             holder["thread"] = threading.Thread(target=runner, daemon=True)
             holder["thread"].start()
-        return {"run": holder["run"]}
+        return {"run": holder["run"], "settings": cfg}
 
     @app.get("/api/events")
     def events(since: int = 0):

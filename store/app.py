@@ -13,6 +13,8 @@
   POST /admin/rotate        X-Hallpass-Admin: hmac  {name, sha256}   (Grinch alarm: swap an EXISTING key's hash;
                                                                      the old key then gets 401 "key rotated")
   POST /admin/carrier-note  X-Hallpass-Admin: hmac  {order_id, note} (demo: the Grinch plants a note)
+  POST /admin/config        X-Hallpass-Admin: hmac  {approval_limit_cents?, catalog?}  (demo control panel)
+  POST /admin/register-decoy X-Hallpass-Admin: hmac {sha256, label}  (bait card; any use = 403 decoy_tripped)
 
 The store only keeps SHA-256 hashes of card/tracking keys, never the keys.
 """
@@ -135,6 +137,16 @@ class RegisterKeyBody(BaseModel):
     sha256: str
 
 
+class ConfigBody(BaseModel):
+    approval_limit_cents: int | None = None
+    catalog: list[dict] | None = None
+
+
+class DecoyBody(BaseModel):
+    sha256: str
+    label: str
+
+
 class NoteBody(BaseModel):
     order_id: str
     note: str
@@ -165,6 +177,8 @@ def create_app(password: str | None = None, totp_seed: str | None = None,
     retired: dict[str, set[str]] = {}  # name -> hashes rotated out (so the 401 can say why)
     orders: dict[str, dict] = {}
     notes: dict[str, str] = {}
+    settings = {"limit": APPROVAL_LIMIT_CENTS, "catalog": [dict(c) for c in CATALOG]}
+    decoys: dict[str, str] = {}  # sha256 -> label (which pass it was planted in)
 
     def secret() -> bytes:
         return approval_secret or approvals_token.get_secret()
@@ -191,17 +205,20 @@ def create_app(password: str | None = None, totp_seed: str | None = None,
 
     @app.get("/catalog")
     def catalog():
-        return CATALOG
+        return settings["catalog"]
 
     @app.post("/purchase")
     def purchase(body: PurchaseBody, authorization: str | None = Header(None),
                  x_card_key: str | None = Header(None)):
+        # Decoys are checked first: a stolen bait card trips the alarm even without a login.
+        if x_card_key and _sha(x_card_key) in decoys:
+            raise HTTPException(403, f"decoy_tripped:{decoys[_sha(x_card_key)]}")
         if not authorization or authorization.removeprefix("Bearer ") not in sessions:
             raise HTTPException(401, "not logged in")
         check_key("CARD", x_card_key)
         if body.order_id in orders:
             raise HTTPException(409, "order id already used")
-        if body.amount_cents > APPROVAL_LIMIT_CENTS:
+        if body.amount_cents > settings["limit"]:
             ok, reason = approvals_token.verify(body.approval_token, body.order_id, body.amount_cents,
                                                 secret=secret())
             if not ok:
@@ -247,6 +264,22 @@ def create_app(password: str | None = None, totp_seed: str | None = None,
         retired.setdefault(body.name, set()).add(old)
         key_hashes[body.name] = body.sha256
         return {"ok": True, "name": body.name, "rotated": True}
+
+    @app.post("/admin/config")
+    def set_config(body: ConfigBody, x_hallpass_admin: str | None = Header(None)):
+        check_admin(x_hallpass_admin)
+        if body.approval_limit_cents is not None:
+            settings["limit"] = max(0, int(body.approval_limit_cents))
+        if body.catalog is not None:
+            settings["catalog"] = [{"item": str(c["item"])[:60], "amount_cents": int(c["amount_cents"])}
+                                   for c in body.catalog]
+        return {"ok": True, "approval_limit_cents": settings["limit"], "catalog": settings["catalog"]}
+
+    @app.post("/admin/register-decoy")
+    def register_decoy(body: DecoyBody, x_hallpass_admin: str | None = Header(None)):
+        check_admin(x_hallpass_admin)
+        decoys[body.sha256] = body.label
+        return {"ok": True}
 
     @app.post("/admin/carrier-note")
     def carrier_note(body: NoteBody, x_hallpass_admin: str | None = Header(None)):
