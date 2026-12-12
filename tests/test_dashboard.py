@@ -5,7 +5,29 @@ from hallpass.cards import CARDS
 from hallpass.ntfy import MockApprover
 
 
-# TODO(feat/dashboard-story): add a test that every card id the story emits exists in CARDS.
+def test_every_card_the_story_emits_exists():
+    import ast
+    import inspect
+
+    from hallpass import story
+
+    tree = ast.parse(inspect.getsource(story))
+    used = {n.args[0].value for n in ast.walk(tree)
+            if isinstance(n, ast.Call) and getattr(n.func, "attr", None) == "card"
+            and n.args and isinstance(n.args[0], ast.Constant)}
+    assert used, "story emits no cards?"
+    assert used <= set(CARDS), f"missing cards: {used - set(CARDS)}"
+
+
+def test_dashboard_assets_have_tree_and_buzz(tmp_path):
+    app = create_app(lambda: build_in_process(db_path=str(tmp_path / "a.db"),
+                                              approver=MockApprover(buzz_seconds=0)), pace=0)
+    c = TestClient(app)
+    js = c.get("/static/app.js").text
+    assert "createElementNS" in js and "function buzz" in js
+    assert 'id="buzz"' in c.get("/").text
+
+
 def test_cards_are_short():
     for c in CARDS.values():
         assert c["body"].count(".") + c["body"].count(";") <= 3

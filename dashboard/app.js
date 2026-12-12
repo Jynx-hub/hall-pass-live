@@ -1,5 +1,4 @@
 // Hall Pass dashboard: polls /api/events and renders the story. Owned by feat/dashboard-story.
-// TODO(feat/dashboard-story): draw the pass tree as an SVG with animated edges; add a mid-story screenshot to DEMO.md.
 (() => {
   const $ = (id) => document.getElementById(id);
   let seq = 0;
@@ -10,7 +9,7 @@
   const dollars = (c) => "$" + (c / 100).toFixed(2);
 
   function reset() {
-    seq = 0; passes = [];
+    seq = 0; passes = []; seen.clear(); $("buzz").className = "buzz";
     $("feed").innerHTML = ""; $("receipts").innerHTML = ""; $("cards").innerHTML = "";
     $("tree").innerHTML = '<p class="empty">No passes yet. Elves hold nothing until a job starts.</p>';
     $("approvals").innerHTML = '<p class="empty">Nothing waiting on your phone.</p>';
@@ -25,20 +24,103 @@
     $("feed").scrollTop = $("feed").scrollHeight;
   }
 
+  // ---------- pass tree (SVG) ----------
+  const SVGNS = "http://www.w3.org/2000/svg";
+  const NODE_W = 262, NODE_H = 104, GAP_X = 26, GAP_Y = 64, PAD = 14;
+  const seen = new Map(); // pass_id -> last status, to animate new nodes and status changes
+
+  function svg(tag, attrs = {}, text) {
+    const el = document.createElementNS(SVGNS, tag);
+    for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+    if (text !== undefined) el.textContent = text;
+    return el;
+  }
+
+  function keyLine(p) {
+    const parts = [];
+    if (p.limits && p.limits.CARD) parts.push(`💳 CARD ≤ ${dollars(p.limits.CARD)}`);
+    p.keys.filter((k) => !(k === "CARD" && p.limits && p.limits.CARD)).forEach((k) => parts.push(k));
+    const line = parts.join(" · ") || "no keys";
+    return line.length > 27 ? line.slice(0, 26) + "…" : line;
+  }
+
+  function layout() {
+    const kids = {};
+    const ids = new Set(passes.map((p) => p.pass_id));
+    passes.forEach((p) => { const parent = ids.has(p.parent_id) ? p.parent_id : "root"; (kids[parent] ||= []).push(p); });
+    const pos = {}; let slot = 0, depthMax = 0;
+    const place = (p, depth) => {
+      depthMax = Math.max(depthMax, depth);
+      const ch = kids[p.pass_id] || [];
+      ch.forEach((c) => place(c, depth + 1));
+      const x = ch.length ? (pos[ch[0].pass_id].x + pos[ch[ch.length - 1].pass_id].x) / 2 : slot++ * (NODE_W + GAP_X);
+      pos[p.pass_id] = { x, y: depth * (NODE_H + GAP_Y) };
+    };
+    (kids.root || []).forEach((p) => place(p, 0));
+    return { kids, pos, width: Math.max(slot, 1) * (NODE_W + GAP_X) - GAP_X, height: (depthMax + 1) * (NODE_H + GAP_Y) - GAP_Y };
+  }
+
   function renderTree() {
     if (!passes.length) return;
-    const kids = {};
-    passes.forEach((p) => { (kids[p.parent_id || "root"] ||= []).push(p); });
-    const node = (p) => {
-      const limit = p.limits.CARD ? `<span class="chip">CARD ≤ ${dollars(p.limits.CARD)}</span>` : "";
-      const keys = p.keys.filter((k) => !(k === "CARD" && p.limits.CARD)).map((k) => `<span class="chip">${esc(k)}</span>`).join("");
-      const btn = p.status === "active" ? `<button class="revoke" data-pass="${esc(p.pass_id)}">Revoke</button>` : "";
-      const children = (kids[p.pass_id] || []).map(node).join("");
-      return `<li><div class="node ${p.status}"><span class="status">${p.status}</span>
-        <span class="who">${esc(p.holder)}</span><span class="pid">${esc(p.pass_id)}</span>
-        <div class="chips">${limit}${keys} ${btn}</div></div>${children ? `<ul>${children}</ul>` : ""}</li>`;
-    };
-    $("tree").innerHTML = `<ul>${(kids.root || []).map(node).join("")}</ul>`;
+    const { pos, width, height } = layout();
+    const vbW = width + 2 * PAD;
+    const root = svg("svg", { style: `max-width:${vbW}px`, viewBox: `${-PAD} ${-PAD} ${width + 2 * PAD} ${height + 2 * PAD}`, class: "tree-svg", role: "img",
+      "aria-label": "Pass tree: each elf's pass hangs off the pass that hired it" });
+    const edges = svg("g", { class: "edges" }), nodes = svg("g", { class: "nodes" });
+    root.append(edges, nodes);
+
+    passes.forEach((p) => {
+      const parent = pos[p.parent_id]; const me = pos[p.pass_id];
+      if (!parent || !me) return;
+      const x1 = parent.x + NODE_W / 2, y1 = parent.y + NODE_H, x2 = me.x + NODE_W / 2, y2 = me.y, my = (y1 + y2) / 2;
+      edges.append(svg("path", { d: `M${x1},${y1} C${x1},${my} ${x2},${my} ${x2},${y2}`, class: `edge ${p.status}` }));
+    });
+
+    passes.forEach((p) => {
+      const at = pos[p.pass_id]; if (!at) return;
+      const prev = seen.get(p.pass_id);
+      const cls = ["pnode", p.status, prev === undefined ? "is-new" : "", prev && prev !== p.status ? "changed" : ""].join(" ");
+      seen.set(p.pass_id, p.status);
+      const g = svg("g", { class: cls, transform: `translate(${at.x},${at.y})` });
+      const isRoot = !pos[p.parent_id];
+      g.append(svg("rect", { class: "box", width: NODE_W, height: NODE_H, rx: 12 }));
+      g.append(svg("rect", { class: "bar", width: 8, height: NODE_H, rx: 4 }));
+      // ribbon: a pass is a wrapped present
+      const icon = p.status === "revoked" ? "🪨" : p.status === "expired" ? "✅" : isRoot ? "🛷" : "🎁";
+      g.append(svg("text", { class: "icon", x: 22, y: 38 }, icon));
+      g.append(svg("text", { class: "who", x: 56, y: 32 }, p.holder.length > 15 ? p.holder.slice(0, 14) + "…" : p.holder));
+      g.append(svg("text", { class: "pid", x: 56, y: 52 }, p.pass_id));
+      g.append(svg("text", { class: "keys", x: 22, y: 82 }, keyLine(p)));
+      if (p.status === "revoked") {
+        const stamp = svg("g", { class: "stamp", transform: `translate(${NODE_W - 70},${NODE_H / 2}) rotate(-12)` });
+        stamp.append(svg("rect", { x: -52, y: -16, width: 104, height: 30, rx: 4 }), svg("text", { x: 0, y: 6 }, "NAUGHTY"));
+        g.append(stamp);
+      } else if (p.status === "expired") {
+        g.append(svg("text", { class: "status-txt", x: NODE_W - 12, y: 24 }, "DELIVERED"));
+      } else {
+        const b = svg("g", { class: "revoke-btn", "data-pass": p.pass_id, transform: `translate(${NODE_W - 72},10)` });
+        b.append(svg("rect", { width: 62, height: 22, rx: 6 }), svg("text", { x: 31, y: 15 }, "Revoke"));
+        g.append(b);
+      }
+      nodes.append(g);
+    });
+    $("tree").replaceChildren(root);
+  }
+
+  // ---------- phone buzz ----------
+  function buzz(ev) {
+    const el = $("buzz");
+    el.innerHTML = `<div class="phone"><div class="notch"></div><div class="ntf"><b>🎅 Santa's seal needed</b>
+      ${esc(ev.holder)} wants <b>${esc(ev.item)}</b> for <b>${dollars(ev.amount_cents)}</b></div></div>
+      <div class="buzz-label">📳 Buzzing your phone…</div>`;
+    el.className = "buzz show";
+  }
+  function unbuzz(decision) {
+    const el = $("buzz");
+    if (!el.classList.contains("show")) return;
+    el.querySelector(".buzz-label").textContent = decision === "approve" ? "✅ Sealed: approved" : "🪨 Denied";
+    el.classList.add(decision === "approve" ? "ok" : "no");
+    setTimeout(() => { el.className = "buzz"; }, 1600);
   }
 
   function showCard(ev) {
@@ -47,7 +129,11 @@
     el.innerHTML = `<div class="why">Why we did this</div><div class="title">${esc(ev.title)}</div><p class="body">${esc(ev.body)}</p>`;
     $("cards").appendChild(el);
     while ($("cards").children.length > 3) $("cards").firstChild.remove();
-    setTimeout(() => { el.classList.add("out"); setTimeout(() => el.remove(), 450); }, 9000);
+    let left = 9000, started = Date.now(), timer;
+    const go = () => { started = Date.now(); timer = setTimeout(() => { el.classList.add("out"); setTimeout(() => el.remove(), 450); }, left); };
+    el.addEventListener("mouseenter", () => { clearTimeout(timer); left -= Date.now() - started; el.classList.add("paused"); });
+    el.addEventListener("mouseleave", () => { el.classList.remove("paused"); go(); });
+    go();
   }
 
   const ALARM = new Set(["grinch_alarm", "pass_revoked", "pass_denied", "store_refused", "old_key_replayed", "key_rotated", "error"]);
@@ -57,8 +143,9 @@
     switch (ev.type) {
       case "act": {
         const a = $("act");
-        a.className = `act a${ev.act} flash`;
-        a.innerHTML = `<div class="act-title">${esc(ev.title)}</div><div class="act-sub">${esc(ev.subtitle)}</div>`;
+        a.className = `act a${ev.act}`;
+        a.innerHTML = `<div class="act-num">Act ${esc(ev.act)}</div><div class="act-title">${esc(ev.title)}</div><div class="act-sub">${esc(ev.subtitle)}</div>`;
+        void a.offsetWidth; a.classList.add("flash");
         feed(esc(ev.title), "actline");
         break;
       }
@@ -75,9 +162,11 @@
           <small>order ${esc(ev.order_id)} · request ${esc(ev.req_id)} · sent to your phone via ntfy</small></div>
           <div class="actions"><button class="approve" data-req="${esc(ev.req_id)}" data-d="approve">Approve</button>
           <button class="deny" data-req="${esc(ev.req_id)}" data-d="deny">Deny</button></div></div>`;
+        buzz(ev);
         break;
       case "approval_resolved":
         $("approvals").innerHTML = `<p class="empty">${esc(ev.req_id)}: <strong>${esc(ev.decision)}</strong> via ${esc(ev.via)}</p>`;
+        unbuzz(ev.decision);
         break;
       case "grinch":
         feed(`🚨 <strong>Grinch alarm</strong>: revoked ${esc(ev.revoked.join(", "))}; rotated ${esc(ev.rotated.join(", ") || "nothing")}`, "alarm");
@@ -115,7 +204,8 @@
   }
 
   document.addEventListener("click", async (e) => {
-    const t = e.target;
+    const t = e.target.closest("[data-pass], [data-req], #run, #replay");
+    if (!t) return;
     if (t.id === "run") {
       t.disabled = true; t.textContent = "Story running…";
       const r = await fetch("/api/story/start", { method: "POST" });
